@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# data, lake and model artefacts are reproducible, never committed
+data/
+lake/
+models/
+mlruns/
+mlflow.db
+spark-warehouse/
+metastore_db/
+derby.log
+
+.env
+.DS_Store
+docs/slides/_png/
+~$*

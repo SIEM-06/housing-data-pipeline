@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Housing price estimate</title>
+<style>
+  :root { --ink:#191919; --muted:#5c5c5c; --line:#d0d0d0; --accent:#1757ac; --bg:#f7f7f5; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 20px 56px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; max-width: 62ch; }
+  form { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; }
+  fieldset { border:0; padding:0; margin:0 0 18px; }
+  legend { font-weight:600; padding:0; margin-bottom:8px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:12px 16px; }
+  label { display:block; font-size:.9rem; color:var(--muted); }
+  input, select { width:100%; margin-top:4px; padding:9px 10px; font:inherit; color:var(--ink);
+    border:1px solid #8a8a8a; border-radius:6px; background:#fff; min-height:40px; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline:3px solid #84b9f3; outline-offset:1px; }
+  button { font:inherit; font-weight:600; color:#fff; background:var(--accent); border:0; border-radius:6px;
+    padding:11px 20px; min-height:44px; cursor:pointer; }
+  button[disabled] { opacity:.6; cursor:progress; }
+  #result { margin-top:20px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; }
+  #result[hidden] { display:none; }
+  .price { font-size:2.2rem; font-weight:700; margin:0; }
+  .range, .meta { color:var(--muted); margin:4px 0 0; }
+  .error { color:var(--bad); font-weight:600; }
+  ul { margin:8px 0 0; padding-left:20px; }
+  footer { margin-top:24px; color:var(--muted); font-size:.9rem; max-width:70ch; }
+  code { background:#ececec; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Housing price estimate</h1>
+  <p class="lead">Describe a house in King County, Washington and get the model's estimate.
+  Prices are at the 2014-15 level of the training data. This is a portfolio demo, not a valuation.</p>
+
+  <form id="form" novalidate>
+    <fieldset>
+      <legend>Access</legend>
+      <div class="grid">
+        <label>API key (sent as X-API-Key)
+          <input id="api_key" type="password" autocomplete="off" required>
+        </label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>The house</legend>
+      <div class="grid">
+        <label>Living area (m²)<input name="sqm_living" type="number" step="1" value="180" required></label>
+        <label>Lot area (m²)<input name="sqm_lot" type="number" step="1" value="520" required></label>
+        <label>Basement area (m²)<input name="sqm_basement" type="number" step="1" value="0" required></label>
+        <label>Bedrooms<input name="bedrooms" type="number" step="1" value="3" required></label>
+        <label>Bathrooms<input name="bathrooms" type="number" step="0.25" value="2.25" required></label>
+        <label>Floors<input name="floors" type="number" step="0.5" value="2" required></label>
+        <label>Year built<input name="yr_built" type="number" step="1" value="1995" required></label>
+        <label>Year renovated (0 = never)<input name="yr_renovated" type="number" step="1" value="0" required></label>
+        <label>Condition (1-5)<input name="condition" type="number" step="1" value="3" required></label>
+        <label>Building grade (1-13)<input name="grade" type="number" step="1" value="8" required></label>
+        <label>View score (0-4)<input name="view" type="number" step="1" value="0" required></label>
+        <label>Waterfront
+          <select name="waterfront"><option value="false" selected>No</option><option value="true">Yes</option></select>
+        </label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Location</legend>
+      <div class="grid">
+        <label>Zipcode<input name="zipcode" type="text" inputmode="numeric" value="98052" required></label>
+        <label>Latitude<input name="lat" type="number" step="0.0001" value="47.68" required></label>
+        <label>Longitude<input name="long" type="number" step="0.0001" value="-122.12" required></label>
+      </div>
+    </fieldset>
+    <button id="submit" type="submit">Estimate price</button>
+  </form>
+
+  <section id="result" hidden aria-live="polite"></section>
+
+  <footer>
+    The same request works from the command line; see <a href="/docs">/docs</a> for the schema.
+    The range is the band that held 80% of later sales in the model's held-out test set.
+    It is not a guarantee, and the model is weakest for homes above $1M.
+  </footer>
+</main>
+<script>
+const form = document.getElementById("form");
+const result = document.getElementById("result");
+const button = document.getElementById("submit");
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+function show(nodes) { result.replaceChildren(...nodes); result.hidden = false; }
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; n.textContent = text; return n; }
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = {};
+  for (const [name, value] of new FormData(form).entries()) {
+    if (name === "zipcode") body[name] = value.trim();
+    else if (name === "waterfront") body[name] = value === "true";
+    else body[name] = Number(value);
+  }
+  button.disabled = true; button.textContent = "Estimating...";
+  try {
+    const response = await fetch("/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": document.getElementById("api_key").value },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (response.ok) {
+      const nodes = [
+        el("p", "price", usd.format(data.predicted_price)),
+        el("p", "range", "Likely range: " + usd.format(data.price_range_low) + " to " + usd.format(data.price_range_high)),
+        el("p", "meta", "Model version: " + data.model_version),
+      ];
+      for (const warning of data.warnings) nodes.push(el("p", "error", "Note: " + warning));
+      show(nodes);
+    } else if (response.status === 401) {
+      show([el("p", "error", "The API key was rejected. Check the key and try again.")]);
+    } else if (response.status === 422) {
+      const list = document.createElement("ul");
+      for (const item of data.detail) list.appendChild(el("li", "", item.loc.slice(1).join(".") + ": " + item.msg));
+      show([el("p", "error", "Some values are outside what the model accepts:"), list]);
+    } else {
+      show([el("p", "error", "The service could not answer (" + response.status + "): " + (data.detail || "unknown error"))]);
+    }
+  } catch (error) {
+    show([el("p", "error", "Could not reach the service. Is it still running?")]);
+  } finally {
+    button.disabled = false; button.textContent = "Estimate price";
+  }
+});
+</script>
+</body>
+</html>

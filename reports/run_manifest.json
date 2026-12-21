@@ -1,0 +1,349 @@
+{
+  "run_id": "9c11d8893fc6",
+  "started_at": "2026-12-21T12:57:26+00:00",
+  "finished_at": "2026-12-21T13:03:15+00:00",
+  "stages": [
+    "ingest",
+    "clean",
+    "marts",
+    "train"
+  ],
+  "steps": [
+    {
+      "stage": "ingest",
+      "step": "read_csv",
+      "rows_in": null,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0687,
+      "details": {
+        "source_sha256": "d0875baa0251b21d4bdc9d2ae940a4fe0bb6009824f23dd0e2a5b2bf04557b7e",
+        "columns": 21
+      },
+      "rows_dropped": null
+    },
+    {
+      "stage": "ingest",
+      "step": "validate_raw_schema",
+      "rows_in": 21613,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0676,
+      "details": {
+        "checks_run": 42,
+        "passed": true
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "ingest",
+      "step": "write_raw_parquet",
+      "rows_in": 21613,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0834,
+      "details": {},
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "read_raw_parquet",
+      "rows_in": null,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.036,
+      "details": {},
+      "rows_dropped": null
+    },
+    {
+      "stage": "clean",
+      "step": "validate_raw_schema",
+      "rows_in": 21613,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0198,
+      "details": {
+        "checks_run": 42,
+        "passed": true
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "parse_sale_date",
+      "rows_in": 21613,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0117,
+      "details": {},
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "drop_exact_duplicates",
+      "rows_in": 21613,
+      "rows_out": 21613,
+      "dropped": {},
+      "seconds": 0.0129,
+      "details": {},
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "keep_one_sale_per_house",
+      "rows_in": 21613,
+      "rows_out": 21436,
+      "dropped": {
+        "earlier sale of a resold house (kept last)": 177
+      },
+      "seconds": 0.0249,
+      "details": {},
+      "rows_dropped": 177
+    },
+    {
+      "stage": "clean",
+      "step": "drop_invalid_rooms",
+      "rows_in": 21436,
+      "rows_out": 21419,
+      "dropped": {
+        "bedrooms < 1": 13,
+        "bedrooms > 11": 1,
+        "bathrooms < 0.5": 3
+      },
+      "seconds": 0.0033,
+      "details": {},
+      "rows_dropped": 17
+    },
+    {
+      "stage": "clean",
+      "step": "flag_price_outliers",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 0.0059,
+      "details": {
+        "lower_fence": -635200.0,
+        "upper_fence": 1605150.0,
+        "flagged": 422,
+        "iqr_multiplier": 3.0
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "add_derived_columns",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 0.025,
+      "details": {},
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "validate_clean_schema",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 0.0214,
+      "details": {
+        "checks_run": 53,
+        "passed": true
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "clean",
+      "step": "write_clean_parquet",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 0.0299,
+      "details": {},
+      "rows_dropped": 0
+    },
+    {
+      "stage": "marts",
+      "step": "zipcode_price_per_sqm",
+      "rows_in": 21419,
+      "rows_out": 70,
+      "dropped": {},
+      "seconds": 0.0554,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 21349
+    },
+    {
+      "stage": "marts",
+      "step": "monthly_seasonality",
+      "rows_in": 21419,
+      "rows_out": 13,
+      "dropped": {},
+      "seconds": 0.0298,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 21406
+    },
+    {
+      "stage": "marts",
+      "step": "bargain_listings",
+      "rows_in": 21419,
+      "rows_out": 1710,
+      "dropped": {},
+      "seconds": 0.044,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 19709
+    },
+    {
+      "stage": "marts",
+      "step": "grade_vs_price",
+      "rows_in": 21419,
+      "rows_out": 11,
+      "dropped": {},
+      "seconds": 0.0151,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 21408
+    },
+    {
+      "stage": "marts",
+      "step": "validate_mart_schemas",
+      "rows_in": null,
+      "rows_out": null,
+      "dropped": {},
+      "seconds": 0.0166,
+      "details": {
+        "marts": 4,
+        "passed": true
+      },
+      "rows_dropped": null
+    },
+    {
+      "stage": "marts",
+      "step": "figures_and_report",
+      "rows_in": null,
+      "rows_out": null,
+      "dropped": {},
+      "seconds": 0.9982,
+      "details": {
+        "figures": [
+          "analytics_price_map.png",
+          "analytics_zipcode_extremes.png",
+          "analytics_seasonality.png",
+          "analytics_grade_vs_price.png"
+        ]
+      },
+      "rows_dropped": null
+    },
+    {
+      "stage": "train",
+      "step": "evaluate_time_split",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 104.1338,
+      "details": {
+        "train_rows": 17090,
+        "test_rows": 4329,
+        "models": 7
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "train",
+      "step": "evaluate_random_split",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 207.5025,
+      "details": {
+        "train_rows": 17135,
+        "test_rows": 4284,
+        "models": 7
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "train",
+      "step": "champion_analysis",
+      "rows_in": null,
+      "rows_out": null,
+      "dropped": {},
+      "seconds": 8.4749,
+      "details": {
+        "champion": "xgboost"
+      },
+      "rows_dropped": null
+    },
+    {
+      "stage": "train",
+      "step": "refit_and_save_model",
+      "rows_in": 21419,
+      "rows_out": 21419,
+      "dropped": {},
+      "seconds": 20.9784,
+      "details": {
+        "model_version": "xgboost-0.1.0-a106cf17"
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "train",
+      "step": "reports_and_figures",
+      "rows_in": null,
+      "rows_out": null,
+      "dropped": {},
+      "seconds": 1.1987,
+      "details": {
+        "figures": [
+          "model_comparison.png",
+          "model_split_comparison.png",
+          "model_residuals_by_band.png",
+          "model_permutation_importance.png"
+        ],
+        "mlflow_runs": 14
+      },
+      "rows_dropped": null
+    }
+  ],
+  "outputs": {
+    "raw.house_sales": {
+      "path": "lake/raw/house_sales.parquet",
+      "rows": 21613
+    },
+    "clean.house_sales": {
+      "path": "lake/clean/house_sales.parquet",
+      "rows": 21419
+    },
+    "marts.zipcode_price_per_sqm": {
+      "path": "lake/marts/zipcode_price_per_sqm.parquet",
+      "rows": 70
+    },
+    "marts.monthly_seasonality": {
+      "path": "lake/marts/monthly_seasonality.parquet",
+      "rows": 13
+    },
+    "marts.bargain_listings": {
+      "path": "lake/marts/bargain_listings.parquet",
+      "rows": 1710
+    },
+    "marts.grade_vs_price": {
+      "path": "lake/marts/grade_vs_price.parquet",
+      "rows": 11
+    },
+    "model": {
+      "path": "models/price_model.joblib",
+      "rows": 21419
+    }
+  },
+  "environment": {
+    "python": "3.13.18",
+    "platform": "Linux"
+  },
+  "total_seconds": 343.8579
+}

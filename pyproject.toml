@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "housing-pipeline"
+version = "0.1.0"
+description = "One-command data + ML pipeline: raw house sales -> validated Parquet lake -> DuckDB marts -> price model -> authenticated API."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Arda Furkan Deveci" }]
+keywords = ["data-engineering", "duckdb", "parquet", "mlflow", "fastapi", "gradient-boosting"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.13",
+  "Operating System :: OS Independent",
+]
+dependencies = [
+  "pandas>=3.1",
+  "pyarrow>=26",
+  "duckdb>=2.0",
+  "pandera[pandas]>=0.37",
+  "scikit-learn>=1.10",
+  "lightgbm>=4.7",
+  "xgboost>=3.4",
+  "mlflow>=3.19",
+  "fastapi>=0.168",
+  "uvicorn>=0.58",
+  "pydantic>=2.14",
+  "typer>=0.29",
+  "pyyaml>=6.0",
+  "matplotlib>=3.11",
+  "structlog>=26.1",
+  "joblib>=1.5",
+  "threadpoolctl>=3.6",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.2",
+  "pytest-cov>=7.0",
+  "httpx2>=2.18",   # test client transport (Starlette 1.x deprecates httpx here)
+  "ruff>=0.17",
+]
+spark = ["pyspark>=4.3"]
+slides = ["python-pptx>=1.0"]
+
+[project.scripts]
+housing-pipeline = "housing_pipeline.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/housing_pipeline"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "typer.Option", "typer.Argument"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]

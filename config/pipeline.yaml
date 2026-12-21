@@ -1,0 +1,60 @@
+# Single source of truth for the pipeline. All paths are relative to the
+# project root (the directory that contains this config/ folder) unless
+# absolute. Override the file with --config or HOUSING_PIPELINE_CONFIG.
+
+source:
+  # GitHub-hosted copy of the Kaggle "House Sales in King County, USA" CSV
+  # (CC0). Pinned to a commit so the bytes cannot change under us.
+  url: "https://raw.githubusercontent.com/Shreyas3108/house-price-prediction/832e91e7ee468c8b39874e0aa67288c5051271f1/kc_house_data.csv"
+  sha256: "d0875baa0251b21d4bdc9d2ae940a4fe0bb6009824f23dd0e2a5b2bf04557b7e"
+  expected_rows: 21613
+  csv_path: "data/kc_house_data.csv"
+
+paths:
+  lake_dir: "lake"          # lake/raw, lake/clean, lake/marts
+  reports_dir: "reports"
+  models_dir: "models"
+  mlflow_dir: "mlruns"
+
+cleaning:
+  min_bedrooms: 1
+  max_bedrooms: 11          # the famous 33-bedroom / 1,620 sqft typo lives above this
+  min_bathrooms: 0.5
+  resale_keep: "last"       # a house sold twice keeps only its latest sale
+  outlier_iqr_multiplier: 3.0   # flagged, not dropped (see docs/architecture.md)
+
+analytics:
+  bargain_ratio: 0.75       # listing is a "bargain" below 75% of its zipcode median price/m2
+  min_zipcode_sales: 30
+
+modelling:
+  seed: 42
+  n_threads: 2             # per model fit; keeps runs stable on small or shared machines
+  test_fraction: 0.2
+  validation_fraction: 0.2  # of the training part, used only to pick the champion
+  bootstrap_samples: 1000
+  permutation_repeats: 5
+  experiment_name: "housing-price"
+  models:
+    ridge:
+      alpha: 1.0
+    hist_gradient_boosting:
+      max_iter: 600
+      learning_rate: 0.06
+      max_leaf_nodes: 31
+      l2_regularization: 1.0
+    lightgbm:
+      n_estimators: 800
+      learning_rate: 0.04
+      num_leaves: 31
+      subsample: 0.8
+      subsample_freq: 1
+      colsample_bytree: 0.8
+      reg_lambda: 1.0
+    xgboost:
+      n_estimators: 800
+      learning_rate: 0.04
+      max_depth: 6
+      subsample: 0.8
+      colsample_bytree: 0.8
+      reg_lambda: 1.0

@@ -1,0 +1,30 @@
+# docker compose up --build
+#   1. `pipeline` downloads the data, builds the lake, trains the model, then exits.
+#   2. `api` starts only after the pipeline finished successfully and serves that model.
+# Both share the `work` volume (data/, lake/, models/, reports/, mlruns/).
+services:
+  pipeline:
+    build: .
+    image: housing-pipeline:0.1.0
+    volumes:
+      - work:/work
+    healthcheck:
+      disable: true
+
+  api:
+    image: housing-pipeline:0.1.0
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      # Required. Compose refuses to start if it is not set in the shell or in .env.
+      HOUSING_API_KEY: ${HOUSING_API_KEY:?Set HOUSING_API_KEY (see .env.example)}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - work:/work:ro
+    restart: unless-stopped
+
+volumes:
+  work:
