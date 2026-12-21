@@ -2,7 +2,7 @@
 
 A one-command data and ML pipeline: raw house-sale records become a validated, layered Parquet lake, SQL marts, a tracked price model and an authenticated prediction API.
 
-I built this to show the data-engineering side of an ML project: contracts between layers, row-level accounting, reproducible runs, honest evaluation and a service around the model. The dataset is small on purpose (21,613 King County, Washington house sales from 2014-15, CC0), so everything runs on a laptop in about two minutes.
+I built this to show the data-engineering side of an ML project: contracts between layers, row-level accounting, reproducible runs, honest evaluation and a service around the model. The dataset is small on purpose (21,613 King County, Washington house sales from 2014-15, CC0), so everything runs on a laptop in about a minute.
 
 ## Try it in 30 seconds
 
@@ -117,7 +117,7 @@ What I take from it:
 
 ## Right-sizing: DuckDB here, Spark when it is needed
 
-For 21,419 rows DuckDB is the right tool: the four marts build in 0.14 s in-process, with nothing to operate. The same zipcode aggregation is also written in PySpark ([`spark/zipcode_price_per_sqm.py`](spark/zipcode_price_per_sqm.py)). I ran it locally (Spark 4.3.0, `local[2]`): it produced numbers identical to the DuckDB mart ([`reports/spark_check.md`](reports/spark_check.md)) and took 15 to 34 seconds, nearly all of it JVM start-up. [`docs/scaling.md`](docs/scaling.md) says when that trade flips and maps each stage to managed cloud services.
+For 21,419 rows DuckDB is the right tool: the four marts build in about 0.1 s in-process, with nothing to operate. The same zipcode aggregation is also written in PySpark ([`spark/zipcode_price_per_sqm.py`](spark/zipcode_price_per_sqm.py)). I ran it locally (Spark 4.3.0, `local[2]`): it produced numbers identical to the DuckDB mart ([`reports/spark_check.md`](reports/spark_check.md)) and took 15 to 34 seconds, nearly all of it JVM start-up. [`docs/scaling.md`](docs/scaling.md) says when that trade flips and maps each stage to managed cloud services.
 
 ## Status: what is and is not verified
 
@@ -135,7 +135,7 @@ Not verified:
 - **Cloud.** Nothing was deployed. The cloud mapping in `docs/scaling.md` is a design, not an experience report.
 - **Other Python versions and operating systems.**
 
-The pipeline takes roughly 1.5 minutes on an idle 4-core machine; on a busy shared machine I measured up to 6 minutes, almost all of it model training.
+Run time: the full pipeline took 33 to 68 seconds on a quiet 4-core machine and up to 6 minutes when the machine was shared with other jobs. Almost all of it is model training; the three data stages together take about a second.
 
 ## Limitations
 

@@ -61,7 +61,7 @@
               -0.05247784932353688
             ]
           },
-          "fit_seconds": 0.005
+          "fit_seconds": 0.007
         },
         "zipcode_median_baseline": {
           "label": "Zipcode median baseline",
@@ -93,7 +93,7 @@
               0.37846465090244336
             ]
           },
-          "fit_seconds": 0.01
+          "fit_seconds": 0.011
         },
         "ridge": {
           "label": "Ridge regression",
@@ -125,7 +125,7 @@
               0.8410155176358708
             ]
           },
-          "fit_seconds": 0.064
+          "fit_seconds": 0.054
         },
         "hist_gradient_boosting_no_location": {
           "label": "HistGradientBoosting, no location (ablation)",
@@ -157,7 +157,7 @@
               0.7739967601376887
             ]
           },
-          "fit_seconds": 53.097
+          "fit_seconds": 4.312
         },
         "hist_gradient_boosting": {
           "label": "HistGradientBoosting",
@@ -189,7 +189,7 @@
               0.9054691369795953
             ]
           },
-          "fit_seconds": 5.329
+          "fit_seconds": 3.721
         },
         "lightgbm": {
           "label": "LightGBM",
@@ -221,7 +221,7 @@
               0.9043798696821036
             ]
           },
-          "fit_seconds": 4.661
+          "fit_seconds": 2.992
         },
         "xgboost": {
           "label": "XGBoost",
@@ -253,7 +253,7 @@
               0.8972927928479598
             ]
           },
-          "fit_seconds": 5.134
+          "fit_seconds": 4.819
         }
       }
     },
@@ -294,7 +294,7 @@
               -0.0376931665838513
             ]
           },
-          "fit_seconds": 0.005
+          "fit_seconds": 0.009
         },
         "zipcode_median_baseline": {
           "label": "Zipcode median baseline",
@@ -358,7 +358,7 @@
               0.8717031353176246
             ]
           },
-          "fit_seconds": 0.038
+          "fit_seconds": 0.03
         },
         "hist_gradient_boosting_no_location": {
           "label": "HistGradientBoosting, no location (ablation)",
@@ -390,7 +390,7 @@
               0.7669929510707826
             ]
           },
-          "fit_seconds": 4.731
+          "fit_seconds": 3.306
         },
         "hist_gradient_boosting": {
           "label": "HistGradientBoosting",
@@ -422,7 +422,7 @@
               0.9160766196134682
             ]
           },
-          "fit_seconds": 9.38
+          "fit_seconds": 3.876
         },
         "lightgbm": {
           "label": "LightGBM",
@@ -454,7 +454,7 @@
               0.9176847185187115
             ]
           },
-          "fit_seconds": 164.249
+          "fit_seconds": 3.062
         },
         "xgboost": {
           "label": "XGBoost",
@@ -486,7 +486,7 @@
               0.9160260215064934
             ]
           },
-          "fit_seconds": 5.538
+          "fit_seconds": 3.327
         }
       }
     }

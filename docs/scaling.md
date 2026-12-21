@@ -6,7 +6,7 @@ This project runs on one laptop, and that is the right size for it. This note ex
 
 | Engine | Work | Wall time | Source |
 |---|---|---|---|
-| DuckDB 2.0.1, in-process | all four marts over 21,419 rows | 0.14 s | `reports/run_manifest.json` |
+| DuckDB 2.0.1, in-process | all four marts over 21,419 rows | 0.11 to 0.14 s across runs | `reports/run_manifest.json` |
 | PySpark 4.3.0, `local[2]` | one mart (zipcode aggregation) | 15 to 34 s across runs | `reports/spark_check.md` |
 
 The Spark job produced the same 70 rows, the same ranking and identical values (largest absolute difference 0). Nearly all of its time is JVM and session start-up; the machine was also shared with other jobs, which explains the spread. The comparison is not "DuckDB is faster than Spark". It is that at this size a cluster engine buys nothing and costs start-up time, a JVM and an extra dependency.
