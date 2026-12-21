@@ -278,7 +278,7 @@ def _fig_model_comparison(summary: dict[str, Any], config: PipelineConfig) -> An
     ax.set_xlabel("Test MAE in USD (lower is better; whiskers = 95% bootstrap CI)")
     ax.set_title("Model comparison on both splits")
     ax.grid(axis="y", visible=False)
-    ax.legend(loc="lower right")
+    ax.legend(loc="upper right")
     return plotting.save(fig, config.figures_dir / "model_comparison.png")
 
 

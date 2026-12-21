@@ -1,0 +1,36 @@
+{
+  "generated_by": "python scripts/smoke_api.py",
+  "request": {
+    "sqm_living": 180,
+    "sqm_lot": 520,
+    "sqm_basement": 40,
+    "bedrooms": 3,
+    "bathrooms": 2.25,
+    "floors": 2,
+    "waterfront": false,
+    "view": 0,
+    "condition": 3,
+    "grade": 8,
+    "yr_built": 1995,
+    "yr_renovated": 0,
+    "zipcode": "98052",
+    "lat": 47.68,
+    "long": -122.12
+  },
+  "response": {
+    "predicted_price": 558300.0,
+    "price_range_low": 499600.0,
+    "price_range_high": 720100.0,
+    "range_note": "80% of later sales in the held-out test set fell inside this band around the model's estimate; it is not a guarantee",
+    "model_version": "xgboost-0.1.0-a106cf17",
+    "warnings": []
+  },
+  "status_codes": {
+    "GET /health": 200,
+    "POST /predict (valid key)": 200,
+    "POST /predict (no key)": 401,
+    "POST /predict (wrong key)": 401,
+    "POST /predict (33 bedrooms)": 422,
+    "GET /": 200
+  }
+}

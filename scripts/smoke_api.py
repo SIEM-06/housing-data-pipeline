@@ -4,7 +4,8 @@
     python scripts/smoke_api.py
 
 Needs a trained model (``housing-pipeline run --stage all``). Uses a random API
-key for the lifetime of the process, so nothing secret is stored or printed.
+key for the lifetime of the process, so nothing secret is stored or printed. On
+success the real request/response pair is saved to ``reports/api_example.json``.
 """
 
 from __future__ import annotations
@@ -78,6 +79,16 @@ def main() -> int:
             mark = "ok  " if status == expected else "FAIL"
             failed += status != expected
             print(f"[{mark}] {name} -> {status}\n       {shown}")
+        if not failed:
+            report = {
+                "generated_by": "python scripts/smoke_api.py",
+                "request": HOUSE,
+                "response": json.loads(checks[1][1][1]),
+                "status_codes": {name: status for name, (status, _), _ in checks},
+            }
+            out = ROOT / "reports" / "api_example.json"
+            out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            print(f"wrote {out.relative_to(ROOT)}")
         return 1 if failed else 0
     finally:
         server.terminate()

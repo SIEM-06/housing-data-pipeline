@@ -69,3 +69,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]
+
+[tool.ruff.lint.per-file-ignores]
+# Slide layout code: long positional calls read better on one line.
+"scripts/build_slides.py" = ["E501"]
