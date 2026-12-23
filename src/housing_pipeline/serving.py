@@ -10,8 +10,12 @@ import joblib
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from housing_pipeline.comps import COMP_FEATURES, ComparableSales
 from housing_pipeline.features import FEATURE_COLUMNS
+from housing_pipeline.intervals import PriceInterval
 from housing_pipeline.schemas import LAT_RANGE, LONG_RANGE
+
+FAR_KM = 8.0
 
 
 class HouseFeatures(BaseModel):
@@ -62,6 +66,23 @@ class HouseFeatures(BaseModel):
         return self
 
 
+class Comparable(BaseModel):
+    """An earlier sale of a similar house nearby."""
+
+    sale_date: str
+    price: float
+    sqm_living: float
+    price_per_sqm: float
+    bedrooms: int
+    bathrooms: float
+    grade: int
+    yr_built: int
+    zipcode: str
+    lat: float
+    long: float
+    distance_km: float
+
+
 class Prediction(BaseModel):
     """What the API returns for one house."""
 
@@ -69,6 +90,7 @@ class Prediction(BaseModel):
     price_range_low: float
     price_range_high: float
     range_note: str
+    comparables: list[Comparable] = Field(description="Similar sales the estimate leans on")
     model_version: str
     warnings: list[str] = Field(default_factory=list)
 
@@ -78,6 +100,8 @@ class PredictionService:
     """A fitted model plus the metadata written next to it by the train stage."""
 
     model: Any
+    interval: PriceInterval
+    comps: ComparableSales
     metadata: dict[str, Any]
 
     @classmethod
@@ -87,11 +111,23 @@ class PredictionService:
         The file is a joblib pickle: only load bundles this pipeline produced.
         """
         bundle = joblib.load(path)
-        return cls(model=bundle["model"], metadata=bundle["metadata"])
+        return cls(**bundle)
 
     @property
     def version(self) -> str:
         return str(self.metadata["model_version"])
+
+    def sales_map(self) -> dict[str, list[Any]]:
+        """Known sales as columns, small enough for a browser to draw them all."""
+        sales = self.comps.sales
+        codes, zipcodes = pd.factorize(sales["zipcode"], sort=True)
+        return {
+            "lat": sales["lat"].round(4).tolist(),
+            "long": sales["long"].round(4).tolist(),
+            "price_per_sqm": (sales["price"] / sales["sqm_living"]).round().astype(int).tolist(),
+            "zip": codes.tolist(),
+            "zipcodes": [str(z) for z in zipcodes],
+        }
 
     def to_frame(self, house: HouseFeatures) -> pd.DataFrame:
         """Turn a validated request into the single-row frame the model expects."""
@@ -116,13 +152,27 @@ class PredictionService:
             "lat": house.lat,
             "long": house.long,
             "zipcode": house.zipcode,
+            # The house is priced as if it sold the day after the last known sale.
+            "sale_date": pd.Timestamp(self.metadata["priced_as_of"]),
         }
-        return pd.DataFrame([row], columns=FEATURE_COLUMNS)
+        frame = pd.DataFrame([row])
+        frame[COMP_FEATURES] = self.comps.features(frame)
+        return frame
 
     def predict(self, house: HouseFeatures) -> Prediction:
-        price = float(self.model.predict(self.to_frame(house))[0])
-        interval = self.metadata["interval"]
+        frame = self.to_frame(house)
+        inputs = frame.loc[:, FEATURE_COLUMNS]
+        estimate = self.model.predict(inputs)
+        price = float(estimate[0])
+        low, high = self.interval.predict(inputs, estimate)
+        measured = self.metadata["interval"]
         warnings = []
+        nearest = self.comps.lookup(frame, limit=1)
+        if nearest and nearest[0]["distance_km"] > FAR_KM:
+            warnings.append(
+                f"the most similar known sale is {nearest[0]['distance_km']:.0f} km away; "
+                "treat the estimate with care"
+            )
         if house.zipcode not in set(self.metadata["known_zipcodes"]):
             warnings.append(
                 f"zipcode {house.zipcode} was not in the training data; "
@@ -130,12 +180,13 @@ class PredictionService:
             )
         return Prediction(
             predicted_price=round(price, -2),
-            price_range_low=round(price * interval["low_ratio"], -2),
-            price_range_high=round(price * interval["high_ratio"], -2),
+            price_range_low=round(float(low[0]), -2),
+            price_range_high=round(float(high[0]), -2),
             range_note=(
-                f"{interval['level']:.0%} of later sales in the held-out test set fell inside "
-                "this band around the model's estimate; it is not a guarantee"
+                f"built to contain {measured['level']:.0%} of sales; on later sales it had not "
+                f"seen it contained {measured['test_coverage']:.0%}. Not a guarantee"
             ),
+            comparables=self.comps.lookup(frame),
             model_version=self.version,
             warnings=warnings,
         )

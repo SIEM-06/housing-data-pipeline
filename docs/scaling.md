@@ -6,7 +6,7 @@ This project runs on one laptop, and that is the right size for it. This note ex
 
 | Engine | Work | Wall time | Source |
 |---|---|---|---|
-| DuckDB 2.0.1, in-process | all four marts over 21,419 rows | 0.11 to 0.14 s across runs | `reports/run_manifest.json` |
+| DuckDB 2.0.1, in-process | all four marts over 21,419 rows | 0.11 to 0.14 s across runs | `reports/run_manifest.json` (0.17 s in the latest run, on a busy machine) |
 | PySpark 4.3.0, `local[2]` | one mart (zipcode aggregation) | 15 to 34 s across runs | `reports/spark_check.md` |
 
 The Spark job produced the same 70 rows, the same ranking and identical values (largest absolute difference 0). Nearly all of its time is JVM and session start-up; the machine was also shared with other jobs, which explains the spread. The comparison is not "DuckDB is faster than Spark". It is that at this size a cluster engine buys nothing and costs start-up time, a JVM and an extra dependency.
@@ -38,6 +38,7 @@ A design mapping. **Nothing here was deployed**; service names are the standard 
 |---|---|---|---|---|
 | Landing and lake storage | `data/`, `lake/*.parquet` | S3 | Cloud Storage | paths become `s3://` or `gs://`; partition `clean/` by sale month |
 | Ingest and clean | pandas + pandera | Glue or EMR (Spark) | Dataproc or Dataflow | `transforms.py` logic rewritten as Spark DataFrame code; schemas stay as contracts |
+| Comparable sales | NumPy, one search per day | Glue or EMR with a spatial join | Dataproc, BigQuery GIS | search per sale month and region instead of the whole county |
 | SQL marts | DuckDB + `sql/*.sql` | Athena | BigQuery | SQL files reused with dialect edits; outputs become tables |
 | Large-scale transforms | `spark/zipcode_price_per_sqm.py` | EMR, Databricks | Dataproc, Databricks | master URL and storage paths only |
 | Orchestration | `housing-pipeline run`, Makefile | Step Functions, MWAA (Airflow) | Cloud Composer, Workflows | each stage becomes a task; the manifest becomes task metadata |

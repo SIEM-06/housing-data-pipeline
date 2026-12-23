@@ -123,6 +123,13 @@
       "checks_run": 7,
       "passed": true,
       "failures": []
+    },
+    {
+      "dataset": "features.house_sales",
+      "rows": 21419,
+      "checks_run": 13,
+      "passed": true,
+      "failures": []
     }
   ]
 }

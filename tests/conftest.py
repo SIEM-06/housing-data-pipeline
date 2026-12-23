@@ -107,6 +107,10 @@ TEST_CONFIG = {
         "n_threads": 1,
         "test_fraction": 0.2,
         "validation_fraction": 0.2,
+        "comparables": 5,
+        "interval_level": 0.8,
+        "backtest_warmup_months": 4,
+        "backtest_freeze": "2014-12-01",
         "bootstrap_samples": 50,
         "permutation_repeats": 1,
         "experiment_name": "test",
@@ -164,3 +168,10 @@ def built_project(tmp_path_factory: pytest.TempPathFactory, raw_frame: pd.DataFr
 def clean_frame(built_project) -> pd.DataFrame:
     config, _ = built_project
     return pd.read_parquet(config.clean_path)
+
+
+@pytest.fixture(scope="session")
+def features_frame(built_project) -> pd.DataFrame:
+    """The clean rows plus their comparable-sale features: what the models are fitted on."""
+    config, _ = built_project
+    return pd.read_parquet(config.features_path)

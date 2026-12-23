@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from housing_pipeline import __version__
@@ -81,6 +82,7 @@ def create_app(service: PredictionService | None = None) -> FastAPI:
         description="Price estimates for King County houses from the housing-pipeline model.",
         lifespan=lifespan,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=2000)
 
     @app.get("/health")
     def health(request: Request) -> JSONResponse:
@@ -109,9 +111,14 @@ def create_app(service: PredictionService | None = None) -> FastAPI:
         )
         return result
 
+    @app.get("/sales")
+    def sales(loaded: Annotated[PredictionService, Depends(get_service)]) -> dict[str, Any]:
+        """Position and price per m² of every known sale (public records), as columns."""
+        return loaded.sales_map()
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> HTMLResponse:
-        """Small demo form that calls /predict from the browser."""
+        """The map page: place a house, get an estimate and the sales behind it."""
         return HTMLResponse(INDEX_HTML.read_text(encoding="utf-8"))
 
     return app

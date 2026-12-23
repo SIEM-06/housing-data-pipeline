@@ -6,37 +6,35 @@ Bu dosya senin için, Arda. Projeyi mülakatta kendi cümlelerinle anlatabilmen 
 
 ### 30 saniye
 
-> "Bir ev satış verisi var: Seattle çevresinden 21 bin satış. Okulda bunu tek bir notebook'ta yapmıştık. Ben aynı fikri baştan, gerçek bir veri hattı olarak kurdum. Tek komutla veri iniyor, doğrulanıyor, katman katman Parquet dosyalarına yazılıyor, DuckDB ile SQL analizleri çıkıyor, fiyat modeli eğitiliyor ve API anahtarıyla korunan bir servis ayağa kalkıyor. En önem verdiğim şey dürüst ölçüm: modeli rastgele değil, zamana göre test ettim. Rastgele bölmede hata 64 bin dolar görünüyor, gerçekçi bölmede 73 bin. Ben 73 bini söylüyorum."
+> "Seattle çevresinden 21 bin ev satışı var. Okulda bunu tek bir notebook'ta yapmıştık. Ben aynı fikri gerçek bir ürün olarak kurdum: haritada bir noktaya tıklıyorsun, evi tarif ediyorsun, fiyatı, fiyat aralığını ve bu tahminin dayandığı beş eski satışı görüyorsun. Arkasında tek komutla çalışan bir veri hattı var. En önem verdiğim şey dürüst ölçüm: modeli hep gelecekteki satışlarda test ettim. Emlakçıların yaptığı gibi yakındaki benzer satışlara bakmayı ekleyince ortalama hata 73 bin dolardan 67 bine, sistemli düşük tahmin yüzde 5,4'ten 2,8'e indi."
 
 ### 2 dakika
 
-> "Projenin konusu ev fiyatı tahmini ama asıl göstermek istediğim şey veri mühendisliği tarafı.
+> "Veri katman katman ilerliyor. Raw'da kaynak olduğu gibi duruyor. Clean'de temizlik var: 21.613 satırdan 21.419 kalıyor ve çıkan 194 satırın her birinin nedeni yazılı. Marts'ta DuckDB ile dört SQL tablosu üretiliyor. Features katmanında her ev için, ondan önce satılmış en benzer on ev bulunuyor. Her sınırda pandera ile şema kontrolü var; geçmezse hat duruyor.
 >
-> Veri üç katmandan geçiyor. Raw katmanında kaynak dosya olduğu gibi duruyor, sadece tipleri belli. Clean katmanında temizlik yapılıyor: iki kez satılan evlerin eski satışı, sıfır odalı ya da 33 odalı kayıtlar çıkıyor. 21.613 satırdan 21.419 satır kalıyor ve çıkan 194 satırın her birinin nedeni bir manifest dosyasında yazılı. Marts katmanında DuckDB ile dört SQL tablosu üretiliyor: posta koduna göre metrekare fiyatı, aylara göre satışlar, mahallesine göre ucuz kalan evler, yapı kalitesine göre fiyat.
+> Kritik kural şu: bir evin emsalleri sadece o evden en az bir gün önce satılmış evler olabilir. Yoksa model geleceği görmüş olur. Bunu kanıtlayan bir testim var: sonraki bütün fiyatları 100'le çarpıyorum, hiçbir özellik değişmiyor.
 >
-> Her katman sınırında pandera ile şema kontrolü var. Kontrol geçmezse hat duruyor.
+> Model LightGBM ile XGBoost'un ortalaması. 10 Mart 2015'ten önceki satışlarla eğittim, sonraki 4.329 satışta test ettim: ortalama hata 67.384 dolar, yani yüzde 12. Emsaller olmadan aynı model 72.694 dolar hata yapıyor.
 >
-> Modelde yedi yöntemi karşılaştırdım: ortalama, posta kodu medyanı, ridge regresyon ve üç gradient boosting kütüphanesi. İki farklı şekilde test ettim. Rastgele bölmede XGBoost'un hatası 64.650 dolar. Zamana göre bölmede, yani eski satışlarla eğitip yeni satışlarda test edince 73.172 dolar. Çünkü o dönemde fiyatlar yükseliyordu ve model bunu bilemiyor; yeni satışları ortalama yüzde 5,4 ucuz tahmin ediyor. Gerçek hayatta model hep geleceği tahmin eder, o yüzden doğru rakam bu.
+> Bir de geriye dönük bir oynatma yaptım: Aralık'ta dondurulan model Mayıs'ta yüzde 6,7 düşük tahmin ediyor, her ay yeniden eğitilen yüzde 2'de kalıyor. Yani bu modeli ayakta tutan şey düzenli eğitim.
 >
-> Son olarak model FastAPI ile servis ediliyor: API anahtarı ortam değişkeninden geliyor, hatalı girdi 422, yanlış anahtar 401 dönüyor, her cevapta model sürümü var. 93 test var, hepsi geçiyor."
+> Son olarak FastAPI ile servis ediliyor: anahtar ortam değişkeninden, hatalı girdi 422, yanlış anahtar 401. Docker ile tek komutta kalkıyor ve GitHub Actions her push'ta bütün hattı baştan çalıştırıyor."
 
 ### 5 dakika
 
 2 dakikalık anlatımın üzerine şunları ekle:
 
-> "Birkaç tasarım kararını özellikle anlatmak isterim.
+> "**Birincisi, aykırı değerleri silmedim, işaretledim.** 3 çarpı IQR kuralı 1,6 milyon doların üstündeki 422 evi buluyor. Bunlar hata değil, gerçek ve pahalı evler. Silersem metrikler güzelleşir ama model sessizce 'sadece ucuz evlerde çalışırım' demiş olur.
 >
-> **Birincisi, aykırı değerleri silmedim, işaretledim.** Okul versiyonunda 3 çarpı IQR kuralıyla pahalı evleri atmıştık. Burada aynı kural 1,6 milyon doların üstündeki 422 evi buluyor. Ama bunlar hata değil, gerçek ve pahalı evler. Silersem modelin bütün metrikleri güzelleşir ama model sessizce 'sadece ucuz evlerde çalışırım' demiş olur. O yüzden veride bıraktım, bir sütunla işaretledim ve raporda bu evlerdeki hatayı ayrıca gösterdim: 1 milyon doların üstünde hata yüzde 17.
+> **İkincisi, modeli test verisine bakmadan seçtim.** Eğitim döneminin son yüzde 20'sini doğrulama için ayırdım; tarif de ayarlar da orada seçildi. Örneğin takvim özelliği denedim. Doğrulamada işe yaramadı, o yüzden koymadım. Sonradan baktım, testte daha iyi sonuç verecekmiş. Yine de değiştirmedim, çünkü test sonucuna göre seçim yaparsan test artık test olmaz.
 >
-> **İkincisi, sızıntı.** Posta kodunu modele 'bu posta kodundaki ortalama fiyat' olarak veriyorum. Bunu yanlış yaparsan test verisinin fiyatı özelliğin içine sızar. Ben bu hesaplamayı scikit-learn pipeline'ının içine koydum, sadece eğitim verisinden öğreniyor. Bunu kanıtlayan bir test de var: test verisindeki bütün fiyatları 100'le çarpıyorum, tahminler bir kuruş değişmiyor.
+> **Üçüncüsü, fiyat aralığı ölçülü.** İki kantil modeli her evin belirsizliğini öğreniyor, sonra daha yeni bir satış bloğuyla genişlik düzeltiliyor. Hedef yüzde 80'di, görülmemiş satışlarda yüzde 78 tuttu. Kaçırdıklarında genelde ev aralığın üstüne satılmış, çünkü piyasa yükseliyordu.
 >
-> **Üçüncüsü, şampiyon modeli test verisine bakmadan seçtim.** Eğitim döneminin son yüzde 20'sini doğrulama için ayırdım. Orada en iyi XGBoost çıktı. Sonra test verisinde LightGBM bin dolar kadar daha iyi çıktı. Değiştirmedim, çünkü test sonucuna bakıp model seçersen test verisi artık test olmaz. Raporda bunu açıkça yazdım. Pratikte üç boosting kütüphanesi bu veride eşit.
+> **Dördüncüsü, emsaller rastgele bölmede hiç işe yaramıyor.** Rastgele bölmede 63.291'e karşı 63.696 dolar, yani biraz daha kötü. Çünkü emsalin değeri piyasadan haber getirmesi, rastgele bölme ise o haberi zaten sızdırıyor. Zaman bölmesi yapmasaydım bu fikri çöpe atardım.
 >
-> **Dördüncüsü, doğru boyutta araç.** 21 bin satır için Spark kurmak gereksiz. DuckDB dört tabloyu 0,1 saniye civarında üretiyor. Aynı posta kodu hesabını PySpark ile de yazdım ve çalıştırdım: sonuç birebir aynı, ama 15 ila 34 saniye sürdü, neredeyse hepsi Java'nın açılış süresi. Veri büyürse ne değişir, hangi bulut servisine karşılık gelir, onu da bir dokümanda eşleştirdim. Ama buluta hiçbir şey kurmadım, bunu da açıkça söylüyorum.
+> **Beşincisi, doğru boyutta araç.** 21 bin satır için Spark gereksiz. DuckDB dört tabloyu saniyenin beşte birinden kısa sürede üretiyor. Aynı hesabı PySpark ile de yazdım: sonuç aynı, 15 ila 34 saniye.
 >
-> **Beşincisi, tekrar üretilebilirlik.** Veri dosyası bir commit'e ve SHA-256 özetine sabitlenmiş. Bütün yollar ve eşikler tek bir YAML dosyasında. Aynı aşamayı iki kez çalıştırınca aynı dosya çıkıyor, bunun da testi var.
->
-> Zayıf yanları: tek bölge, 13 aylık 2014-15 verisi, hiperparametre ayarı yapılmadı, Docker imajını yazdım ama derleyemedim çünkü çalıştığım ortamda Docker servisi yoktu."
+> Zayıf yanları: ucuz evleri yüksek, pahalı evleri düşük tahmin ediyor. 300 bin doların altında ilk sürümden de kötü. Tek bölge ve 13 ay veri var, buluta kurulmadı, aylık eğitimi başlatan bir zamanlayıcı yok."
 
 ## 2. Parçalar: ne yapıyor, neden öyle
 
@@ -50,13 +48,16 @@ Bu dosya senin için, Arda. Projeyi mülakatta kendi cümlelerinle anlatabilmen 
 | `schemas.py` | pandera şemaları: raw, clean ve her mart için | Katmanlar arası sözleşme. Örnek: clean katmanında aynı ev iki kez olamaz |
 | `manifest.py` | Her adım için giren satır, çıkan satır, atılma nedeni, süre | "Bu 194 satır nereye gitti?" sorusunun cevabı dosyada yazılı |
 | `sql/*.sql` + `analytics.py` | DuckDB, clean Parquet'i okuyup dört SQL dosyasını çalıştırır, sonuçları `lake/marts` altına yazar | SQL ayrı dosyada durur, gözden geçirilebilir. DuckDB sunucu istemez |
-| `features.py` | Modelin kullandığı 19 özellik, model tarifleri, posta kodu kodlaması | Fiyattan türetilen sütunlar (metrekare fiyatı gibi) özellik olamaz; bunu kod da test de engeller |
+| `comps.py` | Her ev için, en az bir gün önce satılmış en benzer on satışı bulur | Emlakçı yöntemi. Benzerlik: uzaklık, büyüklük, yapı notu, yaş, arsa. Geleceğe bakması kodla engelli |
+| `backtest.py` | Aralık-Mayıs arasını ay ay yeniden oynatır: her ay eğit, o ayı tahmin et | "Gerçekte kullansaydık ne olurdu" sorusunun cevabı |
+| `intervals.py` | Fiyat aralığını öğrenir ve daha yeni satışlarla düzeltir | Aralığın gerçekten kaç kez tuttuğu ölçülmeli |
+| `features.py` | Modelin kullandığı 24 özellik (19 ev bilgisi, 5 emsal bilgisi), model tarifleri, posta kodu kodlaması | Fiyattan türetilen sütunlar (metrekare fiyatı gibi) özellik olamaz; bunu kod da test de engeller |
 | `splits.py` | Zamana göre ve rastgele bölme | İkisini yan yana koyunca rastgele bölmenin ne kadar iyimser olduğu görünür |
 | `evaluation.py` | MAE, MAPE, R², bootstrap güven aralığı, fiyat bandına göre hata | Tek bir rakam yerine "bu rakam ne kadar oynar" ve "nerede kötü" sorularını cevaplar |
 | `modelling.py` | Bütün modelleri iki bölmede eğitir, MLflow'a yazar, şampiyonu seçer, raporları ve grafikleri üretir, modeli kaydeder | Deney takibi olmadan "hangi ayarla hangi sonucu almıştım" unutulur |
-| `serving.py` + `app/main.py` | İsteği doğrular, modelin beklediği satıra çevirir, tahmin + aralık + sürüm döner | Model bir dosya olarak kalmasın, başka bir programın çağırabileceği bir servis olsun |
+| `serving.py` + `app/main.py` | İsteği doğrular, tahmin + aralık + emsaller + sürüm döner; harita sayfasını sunar | Model bir dosya olarak kalmasın, başka bir programın çağırabileceği bir servis olsun |
 | `spark/` | Aynı posta kodu hesabının PySpark hali | Mantığın motora bağlı olmadığını gösterir; büyük veride yol haritası |
-| `tests/` | 93 test, sahte (sentetik) veriyle, internet gerektirmez | Her dönüşümün, sözleşmenin, API'nin hem doğru hem hatalı durumları sınanır |
+| `tests/` | 101 test, sahte (sentetik) veriyle, internet gerektirmez | Her dönüşümün, sözleşmenin, API'nin hem doğru hem hatalı durumları sınanır |
 
 ### Küçük örnek: sızıntı neden tehlikeli
 
@@ -64,7 +65,7 @@ Diyelim posta kodu 98039'da ortalama fiyat 1,9 milyon dolar. Bu ortalamayı büt
 
 ### Küçük örnek: zaman bölmesi neden farklı
 
-Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. Rastgele bölmede model Nisan 2015 satışlarının bir kısmını eğitimde görüyor, yani yeni fiyat seviyesini biliyor. Zaman bölmesinde 10 Mart 2015 öncesiyle eğitiliyor, sonrasında test ediliyor; yükselişi bilmiyor ve ortalama yüzde 5,4 düşük tahmin ediyor. Gerçek kullanımda model her zaman bu ikinci durumdadır.
+Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. Rastgele bölmede model Nisan 2015 satışlarının bir kısmını eğitimde görüyor, yani yeni fiyat seviyesini biliyor. Zaman bölmesinde 10 Mart 2015 öncesiyle eğitiliyor, sonrasında test ediliyor; yükselişi bilmiyor. Emsaller olmadan ortalama yüzde 5,4, emsallerle yüzde 2,8 düşük tahmin ediyor. Gerçek kullanımda model her zaman bu ikinci durumdadır.
 
 ## 3. Kavramlar sözlüğü
 
@@ -95,6 +96,11 @@ Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. R
 - **Bootstrap güven aralığı:** Test satırlarını tekrar tekrar rastgele seçip metriği yeniden hesaplayarak "bu rakam ne kadar oynar" sorusuna cevap bulmak.
 - **Eşli karşılaştırma (paired bootstrap):** İki modeli aynı evler üzerinde kıyaslamak; fark sıfırı içeriyorsa "berabere".
 - **Permütasyon önemi:** Bir sütunu karıştırınca hatanın ne kadar arttığı. Modelin neye yaslandığını gösterir.
+- **Emsal satış (comparable sale):** Fiyatı belirlemek için bakılan, yakında ve kısa süre önce satılmış benzer ev.
+- **Geriye dönük test (walk-forward backtest):** Geçmişi sırayla oynatmak: her ay sadece o güne kadar bilinenle eğit, o ayı tahmin et.
+- **Harman (blend):** Birden fazla modelin tahmininin ortalaması. Hataları farklı yerlerde olduğu için ortalama biraz daha iyi çıkar.
+- **Kantil regresyon:** Ortalama yerine "yüzde 10'luk alt sınır" gibi bir sınırı tahmin eden model.
+- **Konformal düzeltme:** Aralığı, görülmemiş satışlarda hedef oranı tutacak kadar genişletip daraltmak.
 - **MLflow:** Deney takip aracı. Her eğitimin ayarlarını ve sonuçlarını kaydeder.
 - **FastAPI:** Python ile web API yazma çatısı. **pydantic** gelen veriyi doğrular.
 - **API anahtarı / X-API-Key:** İstekle birlikte gönderilen gizli değer. Burada ortam değişkeninden okunur, koda yazılmaz.
@@ -110,28 +116,28 @@ Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. R
 "Tasarımı ve yönlendirmeyi ben yaptım, kodu yapay zekâ kodlama ajanlarıyla (Claude Code) yazdım; bunu README'de de açıkça yazıyorum. Ajanları kendi yazdığım beceri kütüphanesiyle yönettim. Benim işim neyin yapılacağına karar vermek, sonucu sorgulamak ve doğrulamaktı. Her rakamı kendi makinemde yeniden üretebilirim ve her tasarım kararının nedenini anlatabilirim. İsterseniz herhangi bir dosyayı açıp üzerinden geçelim." (Bu cevabı verebilmek için kodu gerçekten oku: özellikle `transforms.py`, `splits.py`, `features.py`, `app/main.py`.)
 
 **2. Projenin en zayıf yanı ne?**
-"Üç şey. Bir: veri tek bölge ve 13 ay; model bugünkü piyasayı bilmiyor. İki: zaman bölmesinde yüzde 5,4 düşük tahmin ediyor, çünkü trend özelliği yok; bunu gizlemek yerine ölçtüm. Üç: 1 milyon doların üstünde hata yüzde 17'ye çıkıyor. Ayrıca hiperparametre ayarı yapmadım ve Docker imajını derleyemedim."
+"Üç şey. Bir: veri tek bölge ve 13 ay; model bugünkü piyasayı bilmiyor. İki: uçlarda yanlı; 300 bin doların altını ortalama yüzde 7,3 yüksek, 1 milyonun üstünü yüzde 9,3 düşük tahmin ediyor. Üç: kendi haline bırakılırsa piyasanın gerisinde kalıyor, aylık yeniden eğitim şart ve bunu başlatan bir zamanlayıcı kurmadım."
 
 **3. Gerçek ortamda neyi değiştirirdin?**
-"Modeli kayan pencereyle düzenli yeniden eğitirdim ve yeni satışlardaki işaretli hatayı izlerdim. Tek bir zaman kesimi yerine kayan başlangıçlı geri test yapardım. Veriyi nesne depolamaya, SQL'i bir veri ambarına taşırdım; API anahtarını bir gizli anahtar yöneticisinden alırdım; imajı CI'da derleyip tarardım. Bunların eşlemesi `docs/scaling.md` içinde, ama hiçbirini kurmadım."
+"Aylık eğitimi bir zamanlayıcıya bağlar, emsal listesini her gün güncellerdim. Alarm olarak yeni satışlardaki işaretli hatayı izlerdim; geriye dönük test bunun en erken uyarı olduğunu gösteriyor. Veriyi nesne depolamaya, SQL'i bir veri ambarına taşırdım; API anahtarını bir gizli anahtar yöneticisinden alırdım; CI'da derlenen imajı güvenlik taramasından geçirirdim. Bunların eşlemesi `docs/scaling.md` içinde, ama hiçbirini kurmadım."
 
 **4. Neden rastgele bölme yerine zaman bölmesi?**
-"Çünkü model gerçek hayatta hep gelecekteki satışları tahmin eder. Rastgele bölmede model test döneminden örnekler görüyor ve fiyat seviyesini öğreniyor. Fark burada ölçülü: MAE 64.650'den 73.172 dolara, yanlılık artı 1,6'dan eksi 5,4'e."
+"Çünkü model gerçek hayatta hep gelecekteki satışları tahmin eder. Rastgele bölmede model test döneminden örnekler görüyor ve fiyat seviyesini öğreniyor. Fark burada ölçülü: MAE 63.696'dan 67.384 dolara, yanlılık artı 1,6'dan eksi 2,8'e. Dahası, rastgele bölme emsal özelliğinin işe yaramadığını söylüyordu; zaman bölmesi 5 bin dolar kazandırdığını gösterdi."
 
 **5. Aykırı değerleri neden silmedin?**
 "Çünkü hata değiller, pahalı evler. Silmek metrikleri güzelleştirir ama modelin kapsamını sessizce daraltır. İşaretledim, veride bıraktım ve o evlerdeki hatayı ayrıca raporladım. Gerçekten hatalı olanları (0 oda, 33 oda) ise sildim ve saydım."
 
 **6. Veri sızıntısını nasıl önledin, nasıl emin oldun?**
-"Posta kodu kodlaması pipeline'ın içinde, sadece eğitim satırlarından öğreniyor ve eğitim içinde de çapraz hesaplanıyor. Fiyattan türeyen sütunlar özellik listesinde yok. Emin olmak için test yazdım: test fiyatlarını 100'le çarpınca tahminler değişmiyor. İki kez satılan evleri de teke indirdim ki aynı ev hem eğitimde hem testte olmasın."
+"Posta kodu kodlaması pipeline'ın içinde, sadece eğitim satırlarından öğreniyor ve eğitim içinde de çapraz hesaplanıyor. Fiyattan türeyen sütunlar özellik listesinde yok. Emin olmak için test yazdım: test fiyatlarını 100'le çarpınca tahminler değişmiyor. Emsaller için ikinci bir test var: sonraki bütün satışların fiyatını 100'le çarpınca hiçbir özellik değişmiyor. İki kez satılan evleri de teke indirdim ki aynı ev hem eğitimde hem testte olmasın."
 
 **7. Neden DuckDB, neden Spark değil?**
-"21 bin satır belleğe binlerce kez sığar. DuckDB dört tabloyu 0,1 saniye civarında üretiyor ve işletilecek bir sunucu yok. Aynı işi PySpark'ta da yazıp çalıştırdım: aynı sonuç, 15 ila 34 saniye. Veri tek makineye sığmadığında ya da çok kişi aynı anda sorguladığında tercih değişir."
+"21 bin satır belleğe binlerce kez sığar. DuckDB dört tabloyu saniyenin beşte birinden kısa sürede üretiyor ve işletilecek bir sunucu yok. Aynı işi PySpark'ta da yazıp çalıştırdım: aynı sonuç, 15 ila 34 saniye. Veri tek makineye sığmadığında ya da çok kişi aynı anda sorguladığında tercih değişir."
 
-**8. XGBoost şampiyon ama tabloda LightGBM daha iyi görünüyor. Neden?**
-"Şampiyonu doğrulama verisinde seçtim; orada XGBoost en iyiydi. Testte LightGBM yaklaşık bin dolar daha iyi çıktı. Testten sonra değiştirseydim test verisini ayar için kullanmış olurdum. Fark küçük; pratikte üçü eşdeğer."
+**8. Neden iki modelin ortalaması?**
+"Doğrulamada en düşük hatayı o verdi: 61.742 dolar; LightGBM 61.957, XGBoost 62.128. Farklar küçük, testte de LightGBM ile istatistiksel olarak berabere. Asıl kazanç modelden değil emsal özelliğinden geliyor: düz ridge regresyon bile emsallerle 89.726'dan 72.396 dolara indi."
 
 **9. Bu rakama ne kadar güveniyorsun?**
-"MAE için yüzde 95 bootstrap aralığı 70.184 ile 76.354 dolar. Ama bu tek bir test penceresi: Mart-Mayıs 2015. Başka bir dönemde farklı çıkabilir. O yüzden bir sonraki adım olarak kayan geri test yazdım."
+"MAE için yüzde 95 bootstrap aralığı 64.610 ile 70.302 dolar. Bu tek bir test penceresi olduğu için altı aylık geriye dönük test de yaptım: her ay yeniden eğitince hata 62.905, dondurulunca 66.762 dolar. Ayarları bu dönemin ilk aylarıyla örtüşen veride seçtim, o yüzden geriye dönük testi kesin başarı ölçüsü değil, yöntem karşılaştırması olarak okuyorum."
 
 **10. Hat yarıda kalırsa ya da iki kez çalışırsa ne olur?**
 "Her aşama çıktısını geçici dosyaya yazıp sonra adını değiştiriyor, yani yarım dosya kalmıyor. İki kez çalışınca aynı dosya çıkıyor; bunun testi var. Hata olursa manifest yine yazılıyor, son tamamlanan adım görülüyor."
@@ -140,10 +146,10 @@ Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. R
 "Anahtar ortam değişkeninden geliyor, repoda yok. Karşılaştırma sabit zamanlı. Anahtar kontrolü gövde doğrulamasından önce yapılıyor, yani yetkisiz biri şema hakkında bilgi alamıyor. Sunucuda anahtar tanımlı değilse servis tahmin vermiyor, 503 dönüyor. Girdiler pydantic ile aralık kontrolünden geçiyor. Eksikler: hız sınırı yok, HTTPS'i önüne konacak bir katman sağlamalı, anahtar tek ve paylaşımlı."
 
 **12. Veri kalitesini nasıl ölçtün?**
-"Altı veri kümesinde toplam 132 kontrol çalışıyor: tipler, aralıklar, tekillik, alan tutarlılığı. Rapor `reports/data_quality.md` içinde; hangi adımda kaç satır neden gitti, tablo halinde."
+"Yedi veri kümesinde toplam 145 kontrol çalışıyor: tipler, aralıklar, tekillik, alan tutarlılığı. Rapor `reports/data_quality.md` içinde; hangi adımda kaç satır neden gitti, tablo halinde."
 
 **13. Model en çok neye bakıyor?**
-"Permütasyon önemine göre posta kodu, yaşam alanı ve enlem ilk üçte. Konum özelliklerini tamamen çıkarınca hata yaklaşık 47 bin dolar artıyor. Yani fiyatın büyük kısmı 'nerede' sorusunda."
+"Permütasyon önemine göre açık farkla emsallerden gelen tahmine, sonra enleme, yapı notuna ve posta koduna. Yani model 'benzer evler kaça gitti' ile başlıyor, sonra bu evin farklarını düzeltiyor."
 
 **14. Bu model birine zarar verebilir mi?**
 "Evet, yanlış kullanılırsa. Konum, gelir ve mahalle yapısıyla ilişkili. Kredi, sigorta ya da kişi hakkında herhangi bir kararda kullanılmamalı. Model kartında bunu 'amaç dışı kullanım' olarak yazdım."
@@ -160,15 +166,15 @@ Veri Mayıs 2014 ile Mayıs 2015 arası. Fiyatlar 2015 baharında yükseliyor. R
 
 | # | Komut | Ne göster | Ne söyle |
 |---|---|---|---|
-| 1 | `make pipeline` | Akan log satırları; sonunda "24 steps" | "Tek komut: indir, doğrula, üç katman, dört SQL tablosu, yedi model." (1-2 dakika sürer; beklerken mimariyi anlat. Zamanın darsa önceden çalıştır.) |
+| 1 | `make pipeline` | Akan log satırları; sonunda "29 steps" | "Tek komut: indir, doğrula, dört katman, dokuz tarif, geriye dönük test." (3-5 dakika sürer; demodan önce çalıştır, burada sadece sonucu göster.) |
 | 2 | `cat reports/data_quality.md` | Adım tablosu: 21.613 → 21.419 | "Atılan her satırın nedeni burada. 422 pahalı ev silinmedi, işaretlendi." |
 | 3 | `cat src/housing_pipeline/sql/03_bargain_listings.sql` | Pencere fonksiyonu ve JOIN | "SQL ayrı dosyalarda. Her evi kendi posta kodunun medyanıyla kıyaslıyorum." |
 | 4 | `reports/figures/model_split_comparison.png` dosyasını aç | İki çubuk grafiği | "Aynı model, iki test şekli. Rastgele bölme piyasanın hareket ettiğini gizliyor." |
 | 5 | `export HOUSING_API_KEY=demo-anahtar` sonra `make api` | Sunucu açılıyor | "Anahtar ortam değişkeninden geliyor." |
-| 6 | Tarayıcıda `http://127.0.0.1:8000` | Formu doldur, anahtarı gir, "Estimate price" | "Tahmin, aralık ve model sürümü dönüyor." |
+| 6 | Tarayıcıda `http://127.0.0.1:8000` | Haritada Seattle'a tıkla, anahtarı gir, "Estimate price"; sonra evi güneye taşı ve tekrar iste | "Fiyat, aralık ve dayandığı beş satış. Aynı ev güneyde çok daha ucuz." |
 | 7 | Formda yatak odası sayısını 33 yap | Kırmızı hata mesajı | "Geçersiz girdi 422 dönüyor, hangi alan olduğunu söylüyor." |
-| 8 | Anahtarı yanlış gir | "API key was rejected" | "Yanlış anahtar 401." |
-| 9 | `make test` | "93 passed" | "Testler internet istemiyor, sahte veriyle çalışıyor." |
+| 8 | Anahtarı yanlış gir | "Missing or invalid API key" | "Yanlış anahtar 401." |
+| 9 | `make test` | "101 passed" | "Testler internet istemiyor, sahte veriyle çalışıyor." |
 
 Terminalden göstermek istersen README'deki `curl` komutunu kullan. `make smoke` hepsini tek seferde çağırıp sonuçları yazdırır.
 
@@ -176,21 +182,19 @@ Bir şey ters giderse: "Canlı demoda bu olur" de ve `reports/` altındaki hazı
 
 ## 6. Dürüstlük notu
 
-**Gerçek çalıştırmadan gelen rakamlar** (21 Aralık 2026, Linux, Python 3.13, 4 çekirdek):
+**Gerçek çalıştırmadan gelen rakamlar** (23 Aralık 2026, Linux, Python 3.13, 4 çekirdek):
 
 - 21.613 → 21.419 satır; 177 + 13 + 1 + 3 = 194 atılan satır; 422 işaretli pahalı ev.
-- 70 posta kodu; en pahalı 98039 (6.081 $/m²), en ucuz 98023 (1.566 $/m²).
-- Zaman bölmesi: XGBoost MAE 73.172 $, MAPE %12,7, R² 0,884, yanlılık -%5,4. Rastgele bölme: 64.650 $, %11,8, 0,888, +%1,6.
-- 93 test geçti; ruff temiz.
-- API gerçekten başlatıldı ve çağrıldı; README'deki örnek cevap o çalıştırmadan.
-- PySpark işi yerel modda çalıştırıldı ve DuckDB ile aynı sonucu verdi.
+- Zaman bölmesi: MAE 67.384 $, MAPE %12,0, R² 0,899, yanlılık -%2,8. İlk sürüm: 73.172 $, %12,7, 0,884, -%5,4.
+- Geriye dönük test: aylık eğitim -%0,8 yanlılık, dondurulmuş model -%2,7 (Mayıs'ta -%6,7).
+- Fiyat aralığı: hedef %80, ölçülen %78,3.
+- 101 test geçti; ruff temiz. API gerçekten çağrıldı; README'deki cevap o çalıştırmadan.
+- Docker imajı derlendi, hat içinde çalıştı, API'den fiyat alındı. GitHub Actions bunu her push'ta tekrarlıyor.
 
 **Doğrulanmayanlar:**
 
-- Docker imajı derlenmedi ve çalıştırılmadı (ortamda Docker servisi yoktu). `docker compose config` dosyayı kabul ediyor, o kadar. Evde `docker compose up --build` ile dene; çalışmazsa mülakatta "yazdım ama doğrulayamadım" de.
-- GitHub Actions iş akışı henüz GitHub'da çalışmadı.
 - Buluta hiçbir şey kurulmadı. Bulut eşlemesi bir tasarımdır.
-- Veri dosyası Kaggle'daki asıl dosyayla bayt bayt karşılaştırılamadı (Kaggle'a erişim yoktu). Satır sayısı, sütunlar ve format tutuyor.
-- Python 3.13 dışındaki sürümler ve Linux dışındaki sistemler denenmedi.
+- Veri dosyası Kaggle'daki asıl dosyayla bayt bayt karşılaştırılamadı. Satır sayısı, sütunlar ve format tutuyor.
+- Linux dışındaki sistemler denenmedi.
 
-**Söylememen gerekenler:** "Üretimde çalışıyor", "kullanıcıları var", "buluta deploy ettim", "modeli optimize ettim". Bunların hiçbiri doğru değil. Doğru olan zaten yeterince iyi: çalışan, test edilmiş, dürüstçe ölçülmüş bir hat.
+**Söylememen gerekenler:** "Üretimde çalışıyor", "kullanıcıları var", "buluta deploy ettim", "gerçek evlere değer biçiyor". Bunların hiçbiri doğru değil. Doğru olan zaten yeterince iyi: çalışan, test edilmiş, dürüstçe ölçülmüş bir hat.

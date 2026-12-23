@@ -8,6 +8,7 @@ import joblib
 import pandas as pd
 from typer.testing import CliRunner
 
+from housing_pipeline import __version__
 from housing_pipeline.cli import STAGE_ORDER, Stage, app, run_stages
 
 runner = CliRunner()
@@ -28,8 +29,8 @@ def test_all_stages_produce_layers_reports_and_model(built_project) -> None:
         "model_metrics.json", "mlflow_runs.md", "run_manifest.json",
     ):  # fmt: skip
         assert (config.reports_dir / report).stat().st_size > 0, report
-    assert len(list(config.figures_dir.glob("*.png"))) == 8
-    assert manifest.stages == ["ingest", "clean", "marts", "train"]
+    assert len(list(config.figures_dir.glob("*.png"))) == 9
+    assert manifest.stages == ["ingest", "clean", "marts", "features", "train"]
     assert (config.mlflow_dir / "mlflow.db").exists()
 
 
@@ -39,7 +40,13 @@ def test_manifest_on_disk_matches_run(built_project) -> None:
     archived = json.loads((config.manifests_dir / f"run_{manifest.run_id}.json").read_text())
     assert latest == archived
     assert latest["run_id"] == manifest.run_id
-    assert {s["stage"] for s in latest["steps"]} == {"ingest", "clean", "marts", "train"}
+    assert {s["stage"] for s in latest["steps"]} == {
+        "ingest",
+        "clean",
+        "marts",
+        "features",
+        "train",
+    }
     assert latest["outputs"]["clean.house_sales"]["rows"] == len(pd.read_parquet(config.clean_path))
     assert all(s["seconds"] >= 0 for s in latest["steps"])
     assert latest["total_seconds"] > 0
@@ -80,7 +87,8 @@ def test_model_metrics_are_complete_and_sane(built_project) -> None:
     time_models = metrics["splits"]["time"]["models"]
     assert champion["name"] == min(time_models, key=lambda n: time_models[n]["validation"]["mae"])
     assert len(champion["permutation_importance"]) == len(metrics["features"])
-    assert 0 < champion["interval"]["low_ratio"] < champion["interval"]["high_ratio"]
+    assert 0.5 < champion["interval"]["test_coverage"] <= 1
+    assert set(metrics["backtest"]["policies"]) >= {"Retrained monthly", "Frozen"}
 
 
 def test_saved_model_bundle_round_trips(built_project) -> None:
@@ -113,7 +121,7 @@ def test_cli_run_and_show_config(project) -> None:
     assert shown.exit_code == 0
     assert json.loads(shown.output)["cleaning"]["max_bedrooms"] == 11
 
-    assert runner.invoke(app, ["version"]).output.strip() == "0.1.0"
+    assert runner.invoke(app, ["version"]).output.strip() == __version__
 
 
 def test_cli_fails_loudly_when_a_stage_is_run_out_of_order(project) -> None:

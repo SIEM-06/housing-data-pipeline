@@ -100,6 +100,33 @@ def clean_schema(
     )
 
 
+def features_schema() -> pa.DataFrameSchema:
+    """The comparable-sale columns added on top of the clean layer.
+
+    Missing values are allowed only together: a sale either has comparables or, in the
+    first days of the data, has none.
+    """
+    columns = {
+        "comp_price_per_sqm": pa.Column(float, pa.Check.gt(0), nullable=True),
+        "comp_estimate": pa.Column(float, pa.Check.gt(0), nullable=True),
+        "comp_distance": pa.Column(float, pa.Check.ge(0), nullable=True),
+        "comp_spread": pa.Column(float, pa.Check.ge(0), nullable=True),
+        # A comparable must be at least one day older than the sale it explains.
+        "comp_days_ago": pa.Column(float, pa.Check.ge(1), nullable=True),
+    }
+    return pa.DataFrameSchema(
+        {"house_id": pa.Column(str, unique=True), **columns},
+        checks=[
+            pa.Check(
+                lambda df: df[list(columns)].isna().nunique(axis=1) == 1,
+                error="comparable features must be missing together",
+            )
+        ],
+        strict=False,
+        name="features.house_sales",
+    )
+
+
 MART_SCHEMAS: dict[str, pa.DataFrameSchema] = {
     "zipcode_price_per_sqm": pa.DataFrameSchema(
         {

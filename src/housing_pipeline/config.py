@@ -8,6 +8,7 @@ Nothing in the pipeline hard-codes a path or a threshold: every stage receives a
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,6 +59,10 @@ class ModellingConfig(_Strict):
     validation_fraction: float = Field(gt=0, lt=1)
     bootstrap_samples: int = Field(ge=10)
     permutation_repeats: int = Field(ge=1)
+    comparables: int = Field(default=10, ge=3)
+    interval_level: float = Field(default=0.8, gt=0.5, lt=1)
+    backtest_warmup_months: int = Field(default=4, ge=1)
+    backtest_freeze: date = date(2014, 12, 1)
     experiment_name: str
     models: dict[str, dict[str, Any]]
 
@@ -91,6 +96,10 @@ class PipelineConfig(_Strict):
     @property
     def clean_path(self) -> Path:
         return self.lake_dir / "clean" / "house_sales.parquet"
+
+    @property
+    def features_path(self) -> Path:
+        return self.lake_dir / "features" / "house_sales.parquet"
 
     @property
     def marts_dir(self) -> Path:

@@ -27,8 +27,9 @@ class Stage(StrEnum):
     ingest = "ingest"
     clean = "clean"
     marts = "marts"
+    features = "features"
     train = "train"
-    data = "data"  # ingest + clean + marts
+    data = "data"  # ingest + clean + marts + features
     all = "all"  # data + train
 
 
@@ -36,9 +37,10 @@ STAGE_ORDER: dict[Stage, list[Stage]] = {
     Stage.ingest: [Stage.ingest],
     Stage.clean: [Stage.clean],
     Stage.marts: [Stage.marts],
+    Stage.features: [Stage.features],
     Stage.train: [Stage.train],
-    Stage.data: [Stage.ingest, Stage.clean, Stage.marts],
-    Stage.all: [Stage.ingest, Stage.clean, Stage.marts, Stage.train],
+    Stage.data: [Stage.ingest, Stage.clean, Stage.marts, Stage.features],
+    Stage.all: [Stage.ingest, Stage.clean, Stage.marts, Stage.features, Stage.train],
 }
 
 ConfigOption = Annotated[
@@ -47,8 +49,8 @@ ConfigOption = Annotated[
 ]
 
 
-def _update_quality_marts(config: PipelineConfig, validations: list) -> None:
-    """Append mart contract results to the data-quality report written by the clean stage."""
+def _update_quality(config: PipelineConfig, validations: list) -> None:
+    """Add later contract results to the data-quality report written by the clean stage."""
     from housing_pipeline.io import write_text
     from housing_pipeline.quality import render_quality_report
 
@@ -56,7 +58,8 @@ def _update_quality_marts(config: PipelineConfig, validations: list) -> None:
     if not path.exists():
         return
     summary = json.loads(path.read_text(encoding="utf-8"))
-    kept = [v for v in summary["validations"] if not v["dataset"].startswith("marts.")]
+    checked = {v.dataset for v in validations}
+    kept = [v for v in summary["validations"] if v["dataset"] not in checked]
     summary["validations"] = kept + [v.to_dict() for v in validations]
     write_text(path, json.dumps(summary, indent=2, default=str))
     write_text(config.reports_dir / "data_quality.md", render_quality_report(summary, config))
@@ -86,7 +89,11 @@ def run_stages(config: PipelineConfig, stages: list[Stage]) -> RunManifest:
                 from housing_pipeline.analytics import run_marts
 
                 out = run_marts(config, manifest)
-                _update_quality_marts(config, out["validations"])
+                _update_quality(config, out["validations"])
+            elif stage is Stage.features:
+                from housing_pipeline.stages import run_features
+
+                _update_quality(config, [run_features(config, manifest)])
             elif stage is Stage.train:
                 from housing_pipeline.modelling import run_train
 

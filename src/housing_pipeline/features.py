@@ -5,12 +5,14 @@ sells, from facts known before the sale* (size, rooms, quality scores, age,
 location). ``price_per_sqm`` and ``is_price_outlier`` are derived from the price
 and must never be features.
 
-Neighbourhood signal comes in two leakage-safe ways:
+Neighbourhood signal comes in three leakage-safe ways:
 
 * ``lat`` / ``long`` are plain attributes of the house.
 * ``zipcode`` is target-encoded *inside* the scikit-learn pipeline, so the
   encoding is fitted on training rows only (and cross-fitted within them); test
   rows never contribute to their own feature.
+* ``comp_*`` summarise the most similar houses sold nearby *before* this one
+  (see :mod:`housing_pipeline.comps`).
 """
 
 from __future__ import annotations
@@ -22,11 +24,14 @@ import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.dummy import DummyRegressor
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, VotingRegressor
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler, TargetEncoder
+
+from housing_pipeline.comps import COMP_FEATURES
 
 TARGET = "price"
 
@@ -38,7 +43,9 @@ HOUSE_FEATURES = [
 LOCATION_FEATURES = ["lat", "long"]
 ZIPCODE = "zipcode"
 
-FEATURE_COLUMNS: list[str] = [*AREA_FEATURES, *HOUSE_FEATURES, *LOCATION_FEATURES, ZIPCODE]
+FEATURE_COLUMNS: list[str] = [
+    *AREA_FEATURES, *HOUSE_FEATURES, *LOCATION_FEATURES, *COMP_FEATURES, ZIPCODE,
+]  # fmt: skip
 NO_LOCATION_COLUMNS: list[str] = [*AREA_FEATURES, *HOUSE_FEATURES]
 
 #: Columns derived from the target; guarded against in tests.
@@ -52,6 +59,8 @@ MODEL_LABELS: dict[str, str] = {
     "hist_gradient_boosting_no_location": "HistGradientBoosting, no location (ablation)",
     "lightgbm": "LightGBM",
     "xgboost": "XGBoost",
+    "blend_no_comps": "LightGBM + XGBoost, no comparable sales (ablation)",
+    "blend": "LightGBM + XGBoost",
 }
 
 
@@ -83,8 +92,13 @@ def _zipcode_encoder(seed: int) -> TargetEncoder:
     return TargetEncoder(target_type="continuous", smooth="auto", cv=folds)
 
 
-def _tree_preprocessor(seed: int, *, with_location: bool) -> ColumnTransformer:
-    numeric = [*AREA_FEATURES, *HOUSE_FEATURES, *(LOCATION_FEATURES if with_location else [])]
+def _tree_preprocessor(
+    seed: int, *, with_location: bool = True, with_comps: bool = True
+) -> ColumnTransformer:
+    numeric = [*AREA_FEATURES, *HOUSE_FEATURES]
+    if with_location:
+        numeric += LOCATION_FEATURES
+        numeric += COMP_FEATURES if with_comps else []
     steps: list[tuple[str, Any, list[str]]] = [("num", "passthrough", numeric)]
     if with_location:
         steps.append(("zip", _zipcode_encoder(seed), [ZIPCODE]))
@@ -95,13 +109,14 @@ def _tree_preprocessor(seed: int, *, with_location: bool) -> ColumnTransformer:
 def _linear_preprocessor(seed: int) -> ColumnTransformer:
     log_area = Pipeline(
         [
+            ("impute", SimpleImputer(strategy="median")),
             ("log", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
             ("scale", StandardScaler()),
         ]
     )
     transformer = ColumnTransformer(
         [
-            ("area", log_area, AREA_FEATURES),
+            ("area", log_area, [*AREA_FEATURES, *COMP_FEATURES]),
             ("num", StandardScaler(), [*HOUSE_FEATURES, *LOCATION_FEATURES]),
             (
                 "zip",
@@ -120,6 +135,21 @@ def _log_target(regressor: Any) -> TransformedTargetRegressor:
     return TransformedTargetRegressor(regressor=regressor, func=np.log, inverse_func=np.exp)
 
 
+def _boosted(name: str, params: dict[str, dict[str, Any]], seed: int, n_threads: int) -> Any:
+    if name == "lightgbm":
+        from lightgbm import LGBMRegressor
+
+        return LGBMRegressor(
+            **params["lightgbm"], random_state=seed, n_jobs=n_threads, verbose=-1,
+            deterministic=True, force_row_wise=True,
+        )  # fmt: skip
+    from xgboost import XGBRegressor
+
+    return XGBRegressor(
+        **params["xgboost"], random_state=seed, n_jobs=n_threads, tree_method="hist"
+    )
+
+
 def available_models(model_params: dict[str, dict[str, Any]]) -> list[str]:
     """Model names in evaluation order; boosted libraries only if configured."""
     names = ["mean_baseline", "zipcode_median_baseline"]
@@ -127,7 +157,10 @@ def available_models(model_params: dict[str, dict[str, Any]]) -> list[str]:
         names.append("ridge")
     if "hist_gradient_boosting" in model_params:
         names += ["hist_gradient_boosting_no_location", "hist_gradient_boosting"]
-    names += [name for name in ("lightgbm", "xgboost") if name in model_params]
+    boosted = [name for name in ("lightgbm", "xgboost") if name in model_params]
+    names += boosted
+    if len(boosted) == 2:
+        names += ["blend_no_comps", "blend"]
     return names
 
 
@@ -148,23 +181,18 @@ def build_model(
         )
         prep = _tree_preprocessor(seed, with_location=name == "hist_gradient_boosting")
         return _log_target(Pipeline([("prep", prep), ("model", hgb)]))
-    if name == "lightgbm":
-        from lightgbm import LGBMRegressor
-
-        lgbm = LGBMRegressor(
-            **model_params["lightgbm"], random_state=seed, n_jobs=n_threads, verbose=-1,
-            deterministic=True, force_row_wise=True,
-        )  # fmt: skip
-        prep = _tree_preprocessor(seed, with_location=True)
-        return _log_target(Pipeline([("prep", prep), ("model", lgbm)]))
-    if name == "xgboost":
-        from xgboost import XGBRegressor
-
-        xgb = XGBRegressor(
-            **model_params["xgboost"], random_state=seed, n_jobs=n_threads, tree_method="hist"
-        )
-        prep = _tree_preprocessor(seed, with_location=True)
-        return _log_target(Pipeline([("prep", prep), ("model", xgb)]))
+    if name in {"lightgbm", "xgboost"}:
+        prep = _tree_preprocessor(seed)
+        regressor = _boosted(name, model_params, seed, n_threads)
+        return _log_target(Pipeline([("prep", prep), ("model", regressor)]))
+    if name in {"blend", "blend_no_comps"}:
+        # The mean of both log-price predictions; their errors partly cancel.
+        prep = _tree_preprocessor(seed, with_comps=name == "blend")
+        members = [
+            (member, _boosted(member, model_params, seed, n_threads))
+            for member in ("lightgbm", "xgboost")
+        ]
+        return _log_target(Pipeline([("prep", prep), ("model", VotingRegressor(members))]))
     raise KeyError(f"Unknown model: {name}")
 
 

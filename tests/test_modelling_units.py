@@ -129,11 +129,11 @@ def test_residuals_by_price_band() -> None:
 # ------------------------------------------------------------------ features
 
 
-def test_features_exclude_target_derived_columns(clean_frame: pd.DataFrame) -> None:
+def test_features_exclude_target_derived_columns(features_frame: pd.DataFrame) -> None:
     assert LEAKY_COLUMNS.isdisjoint(FEATURE_COLUMNS)
     assert set(NO_LOCATION_COLUMNS).isdisjoint({"lat", "long", "zipcode"})
     assert "sale_date" not in FEATURE_COLUMNS and "house_id" not in FEATURE_COLUMNS
-    assert list(feature_frame(clean_frame).columns) == FEATURE_COLUMNS
+    assert list(feature_frame(features_frame).columns) == FEATURE_COLUMNS
 
 
 def test_group_median_regressor_with_unseen_group() -> None:
@@ -146,14 +146,15 @@ def test_group_median_regressor_with_unseen_group() -> None:
 def test_available_models_follow_config() -> None:
     assert available_models({}) == ["mean_baseline", "zipcode_median_baseline"]
     names = available_models({"ridge": {}, "hist_gradient_boosting": {}, "xgboost": {}})
-    assert names[-1] == "xgboost" and "lightgbm" not in names
+    assert "xgboost" in names and "lightgbm" not in names
+    assert "blend" not in names  # a blend needs both boosted models
     with pytest.raises(KeyError):
         build_model("random_forest", {}, 0)
 
 
-def test_zipcode_encoding_is_fitted_on_training_rows_only(clean_frame: pd.DataFrame) -> None:
+def test_zipcode_encoding_is_fitted_on_training_rows_only(features_frame: pd.DataFrame) -> None:
     """Changing test-set prices must not change a single prediction (no target leakage)."""
-    split = time_split(clean_frame, 0.2)
+    split = time_split(features_frame, 0.2)
     params = {"ridge": {"alpha": 1.0}}
     model = build_model("ridge", params, seed=0)
     model.fit(feature_frame(split.train), split.train["price"])
@@ -167,8 +168,8 @@ def test_zipcode_encoding_is_fitted_on_training_rows_only(clean_frame: pd.DataFr
     assert set(encoder.categories_[0]) == set(split.train["zipcode"])
 
 
-def test_models_predict_positive_dollars(clean_frame: pd.DataFrame) -> None:
-    split = time_split(clean_frame, 0.2)
+def test_models_predict_positive_dollars(features_frame: pd.DataFrame) -> None:
+    split = time_split(features_frame, 0.2)
     params = {"hist_gradient_boosting": {"max_iter": 20}}
     for name in ("mean_baseline", "zipcode_median_baseline", "hist_gradient_boosting"):
         model = build_model(name, params, seed=0, n_threads=1)

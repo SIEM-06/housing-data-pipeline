@@ -5,14 +5,14 @@
 services:
   pipeline:
     build: .
-    image: housing-pipeline:0.1.0
+    image: housing-pipeline:0.2.0
     volumes:
       - work:/work
     healthcheck:
       disable: true
 
   api:
-    image: housing-pipeline:0.1.0
+    image: housing-pipeline:0.2.0
     depends_on:
       pipeline:
         condition: service_completed_successfully

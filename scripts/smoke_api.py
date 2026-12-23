@@ -22,11 +22,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOUSE = {
-    "sqm_living": 180, "sqm_lot": 520, "sqm_basement": 40, "bedrooms": 3, "bathrooms": 2.25,
-    "floors": 2, "waterfront": False, "view": 0, "condition": 3, "grade": 8, "yr_built": 1995,
-    "yr_renovated": 0, "zipcode": "98052", "lat": 47.68, "long": -122.12,
-}  # fmt: skip
+HOUSE = json.loads((ROOT / "config" / "example_house.json").read_text())
 
 
 def call(url: str, *, body: dict | None = None, key: str | None = None) -> tuple[int, str]:
@@ -71,11 +67,12 @@ def main() -> int:
                 call(f"{base}/predict", body=HOUSE | {"bedrooms": 33}, key=key),
                 422,
             ),
+            ("GET /sales", call(f"{base}/sales"), 200),
             ("GET /", call(f"{base}/"), 200),
         ]
         failed = 0
         for name, (status, text), expected in checks:
-            shown = text if len(text) < 400 else f"<{len(text)} bytes of HTML>"
+            shown = text if len(text) < 400 else f"<{len(text)} bytes>"
             mark = "ok  " if status == expected else "FAIL"
             failed += status != expected
             print(f"[{mark}] {name} -> {status}\n       {shown}")

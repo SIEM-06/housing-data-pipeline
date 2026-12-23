@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import API_KEY_ENV, MODEL_PATH_ENV, create_app
+from housing_pipeline import __version__
 from housing_pipeline.serving import HouseFeatures, PredictionService
 
 KEY = "test-key-123"
@@ -38,7 +39,7 @@ def test_health_reports_model_version(client: TestClient, service: PredictionSer
     assert response.json() == {
         "status": "ok",
         "model_version": service.version,
-        "api_version": "0.1.0",
+        "api_version": __version__,
         "auth_configured": True,
     }
 
@@ -53,7 +54,25 @@ def test_predict_returns_price_range_and_version(
     assert body["price_range_low"] < body["predicted_price"] < body["price_range_high"]
     assert body["predicted_price"] > 10_000
     assert body["warnings"] == []
-    assert "not a guarantee" in body["range_note"]
+    assert "Not a guarantee" in body["range_note"]
+    comps = body["comparables"]
+    assert len(comps) == 5
+    assert all(c["sale_date"] < service.metadata["priced_as_of"] for c in comps)
+
+
+def test_predict_warns_when_no_known_sale_is_near(client: TestClient) -> None:
+    remote = HOUSE | {"lat": 47.2, "long": -121.4}
+    body = client.post("/predict", json=remote, headers=HEADERS).json()
+    assert any("km away" in w for w in body["warnings"])
+
+
+def test_sales_endpoint_returns_equal_length_columns(
+    client: TestClient, service: PredictionService
+) -> None:
+    body = client.get("/sales").json()
+    n = service.metadata["trained_rows"]
+    assert {len(body[c]) for c in ("lat", "long", "price_per_sqm", "zip")} == {n}
+    assert max(body["zip"]) == len(body["zipcodes"]) - 1
 
 
 def test_predict_is_deterministic(client: TestClient) -> None:
@@ -146,13 +165,13 @@ def test_index_page_is_served(client: TestClient) -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "Estimate price" in response.text and "X-API-Key" in response.text
+    assert "Estimate price" in response.text and "/sales" in response.text
 
 
 def test_request_frame_derives_model_features(service: PredictionService) -> None:
     frame = service.to_frame(HouseFeatures(**HOUSE | {"yr_renovated": 2005}))
     row = frame.iloc[0]
-    assert list(frame.columns) == service.metadata["features"]
+    assert set(service.metadata["features"]) <= set(frame.columns)
     assert row["sqm_above"] == 140
     assert row["sqm_living15"] == 180 and row["sqm_lot15"] == 520
     assert row["was_renovated"] == 1

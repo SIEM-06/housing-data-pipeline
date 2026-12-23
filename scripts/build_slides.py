@@ -182,6 +182,9 @@ def build() -> Path:
     mean = time_split["models"]["mean_baseline"]["test"]
     zip_base = time_split["models"]["zipcode_median_baseline"]["test"]
     no_loc = time_split["models"]["hist_gradient_boosting_no_location"]["test"]
+    no_comps = time_split["models"]["blend_no_comps"]["test"]
+    interval = champ["interval"]
+    policies = metrics["backtest"]["policies"]
     raw_rows, clean_rows = quality["raw"]["rows"], quality["clean"]["rows"]
     flagged = quality["price_outliers"]["flagged"]
     bands = {row["price_band"]: row for row in champ["residuals_by_price_band"]}
@@ -231,20 +234,21 @@ def build() -> Path:
               size=19, anchor=MSO_ANCHOR.MIDDLE)  # fmt: skip
 
     # 3 ---------------------------------------------------------------- architecture
-    s = deck.slide("Five stages, one config file, a contract at every boundary", "Architecture")
+    s = deck.slide("One command, one config file, a contract at every boundary", "Architecture")
     stages = [
         ("Source CSV", f"{raw_rows:,} sales\nSHA-256 pinned"),
         ("raw/", "typed Parquet\nuntouched values"),
         ("clean/", f"{clean_rows:,} rows\n{quality['clean']['columns']} columns"),
         ("marts/", "4 DuckDB\nSQL marts"),
-        ("Model", f"{len(time_split['models'])} models x 2 splits\nMLflow"),
+        ("features/", "10 comparable\nearlier sales"),
+        ("Model", f"{len(time_split['models'])} recipes\nbacktest, MLflow"),
         ("API", "FastAPI\nX-API-Key"),
     ]
-    box_w, box_h, gap = Inches(1.72), Inches(1.5), Inches(0.33)
+    box_w, box_h, gap = Inches(1.45), Inches(1.5), Inches(0.29)
     top = Inches(2.35)
     for index, (head, body) in enumerate(stages):
         left = MARGIN + index * (box_w + gap)
-        fill = LIGHT_BLUE if 0 < index < 4 else PANEL
+        fill = LIGHT_BLUE if 0 < index < 5 else PANEL
         deck.rect(s, left, top, box_w, box_h, fill=fill, line=LINE, rounded=True)
         deck.text(s, left + Inches(0.1), top + Inches(0.15), box_w - Inches(0.2), Inches(0.4),
                   head, size=18, bold=True, align=PP_ALIGN.CENTER)  # fmt: skip
@@ -257,7 +261,7 @@ def build() -> Path:
             arrow.line.color.rgb = INK
             arrow.line.width = Pt(2)
             arrow.line._get_or_add_ln().append(_arrow_head())
-    deck.text(s, MARGIN + box_w + gap, Inches(4.0), (box_w + gap) * 3, Inches(0.4),
+    deck.text(s, MARGIN + box_w + gap, Inches(4.0), (box_w + gap) * 4, Inches(0.4),
               "pandera schema checked going in and coming out", size=14, color=BLUE, bold=True)  # fmt: skip
     cards = [
         ("config/pipeline.yaml", "Every path and threshold. No constants in code."),
@@ -307,7 +311,7 @@ def build() -> Path:
         f"{zipcodes['top_zip']}: {money(zipcodes['top'])} per m²",
         f"{zipcodes['bottom_zip']}: {money(zipcodes['bottom'])} per m²",
         f"{zipcodes['count']} zipcodes, computed in DuckDB SQL",
-        "Same pattern later in the model: zipcode, living area and latitude lead",
+        "So the model starts from what similar houses nearby sold for",
     ], top=Inches(3.8), width=Inches(5.3), size=18)  # fmt: skip
 
     # 6 ---------------------------------------------------------------- seasonality
@@ -338,7 +342,10 @@ def build() -> Path:
               f"Time split: {time_split['description']}.", size=13, color=MUTED)  # fmt: skip
 
     # 8 ---------------------------------------------------------------- models
-    s = deck.slide("Boosted trees beat ridge; the three libraries tie", "Model comparison")
+    s = deck.slide(
+        f"Comparable sales take {money(no_comps['mae'] - t['mae'])} off the average error",
+        "Model comparison",
+    )
     deck.picture(s, FIGURES / "model_comparison.png", Inches(5.1), Inches(1.75),
                  max_width=Inches(7.6), max_height=Inches(4.7))  # fmt: skip
     rows = [
@@ -346,17 +353,39 @@ def build() -> Path:
         ["Mean baseline", money(mean["mae"]), f"{mean['r2']:.2f}"],
         ["Zipcode median", money(zip_base["mae"]), f"{zip_base['r2']:.2f}"],
         ["Boosting, no location", money(no_loc["mae"]), f"{no_loc['r2']:.2f}"],
+        ["Boosting, no comparables", money(no_comps["mae"]), f"{no_comps['r2']:.2f}"],
         ["Ridge", money(ridge["mae"]), f"{ridge['r2']:.2f}"],
         [champ["label"], money(t["mae"]), f"{t['r2']:.2f}"],
     ]
     deck.table(s, MARGIN, Inches(2.0), Inches(4.2), rows, col_widths=[2.4, 1.2, 0.7], size=14)
-    deck.text(s, MARGIN, Inches(4.75), Inches(4.2), Inches(1.9), [
+    deck.text(s, MARGIN, Inches(5.2), Inches(4.2), Inches(1.6), [
         f"Champion MAE 95% CI: {money(t_ci['mae'][0])} to {money(t_ci['mae'][1])} "
         f"(MAPE {t['mape']:.1%}).",
         "Chosen on validation data, never on the test set.",
     ], size=15, color=MUTED)  # fmt: skip
 
-    # 9 ---------------------------------------------------------------- API
+    # 9 ---------------------------------------------------------------- map and backtest
+    s = deck.slide("Every estimate shows the sales it rests on", "The product")
+    deck.picture(s, ROOT / "docs" / "images" / "estimate.png", MARGIN, Inches(1.75),
+                 max_width=Inches(11.9), max_height=Inches(5.05))  # fmt: skip
+
+    s = deck.slide("Retraining every month keeps the bias small", "Backtest")
+    deck.picture(s, FIGURES / "backtest_bias.png", Inches(5.4), Inches(1.9),
+                 max_width=Inches(7.3), max_height=Inches(4.7))  # fmt: skip
+    retrained = policies["Retrained monthly"]["overall"]
+    frozen = policies["Frozen"]
+    last = list(frozen["by_month"].values())[-1]
+    deck.stat(s, MARGIN, Inches(2.05), Inches(2.1), f"{retrained['bias_pct']:+.1%}",
+              "average bias, retrained monthly")  # fmt: skip
+    deck.stat(s, MARGIN + Inches(2.3), Inches(2.05), Inches(2.1), f"{last['bias_pct']:+.1%}",
+              "bias after five months without", color=ORANGE)  # fmt: skip
+    deck.bullets(s, [
+        f"{metrics['backtest']['sales']:,} sales priced in order, December to May",
+        "Each month uses only what was known on its first day",
+        "Comparable sales slow the drift; retraining stops most of it",
+    ], top=Inches(3.85), width=Inches(4.4), size=18)  # fmt: skip
+
+    # 10 --------------------------------------------------------------- API
     s = deck.slide("The model is a service: key in, validated request, versioned answer",
                    "API demo")  # fmt: skip
     deck.code(s, MARGIN, Inches(2.0), Inches(6.6), Inches(2.5), [
@@ -384,8 +413,8 @@ def build() -> Path:
     ]
     deck.table(s, Inches(7.7), Inches(2.0), Inches(4.95), rows, col_widths=[2.4, 2.6], size=14)
     deck.text(s, Inches(7.7), Inches(4.75), Inches(4.95), Inches(1.9), [
-        "Also served: /health and a small HTML form at /.",
-        "The range is the band that held 80% of later sales in the test set, not a promise.",
+        "The answer also lists the five earlier sales it rests on.",
+        f"The range is built to hold 80% of sales. On unseen later sales it held {interval['test_coverage']:.0%}.",
     ], size=15, color=MUTED)  # fmt: skip
 
     # 10 --------------------------------------------------------------- right-sizing
@@ -420,31 +449,31 @@ def build() -> Path:
     over = bands.get("over $1M")
     items = [
         "One county, 13 months, 2014-15 prices. It does not know today's market.",
-        f"It under-prices later sales by {abs(t['bias_pct']):.1%} on average: no trend feature.",
+        f"Frozen, it falls behind the market: {abs(t['bias_pct']):.1%} too low on the test period.",
     ]
     if over:
         items.append(
-            f"Weakest above $1M: MAPE {over['mape']:.1%}, bias {over['bias_pct']:+.1%} "
+            f"In dollars, weakest above $1M: MAPE {over['mape']:.1%}, bias {over['bias_pct']:+.1%} "
             f"(n={over['n']})."
         )
     items += [
-        "Hyper-parameters are sensible defaults, not tuned.",
-        "Docker image written but not built here; no cloud deployment.",
+        "Cheap houses come out too high and expensive ones too low.",
+        "No cloud deployment, and nothing schedules the monthly retrain.",
         "A demo, not a valuation tool. No one should set a price with it.",
     ]
-    deck.bullets(s, items, width=Inches(6.0), size=19, gap=14)
+    deck.bullets(s, items, width=Inches(6.0), size=18, gap=9)
     deck.picture(s, FIGURES / "model_residuals_by_band.png", Inches(7.0), Inches(2.0),
                  max_width=Inches(5.7), max_height=Inches(4.3))  # fmt: skip
 
     # 12 --------------------------------------------------------------- next
     s = deck.slide("What I would build next", "Next steps")
     cards = [
-        ("Drift", "Retrain monthly on a rolling window and track the signed error over time."),
-        ("Features", "Distance to water and to downtown; neighbours' recent sale prices."),
-        ("Validation", "Rolling-origin backtest instead of a single time cut; tuned models."),
+        ("Schedule", "Run the monthly retrain on a schedule and alert on the signed error."),
+        ("Features", "Distance to water and to downtown; listing text and photos for the top end."),
+        ("Both ends", "A separate look at the cheapest and dearest tenth, where the bias sits."),
         (
             "Operations",
-            "Build and scan the image in CI; deploy to Cloud Run with a managed secret.",
+            "Scan the image in CI; deploy to Cloud Run with a managed secret.",
         ),
     ]
     for index, (head, body) in enumerate(cards):

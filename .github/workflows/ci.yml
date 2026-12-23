@@ -24,3 +24,23 @@ jobs:
           ruff format --check .
       - name: Test
         run: pytest --cov=housing_pipeline --cov=app --cov-report=term-missing
+
+  # The real thing: build the image, download the data, run every stage, ask the API for a price.
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HOUSING_API_KEY: ci-only-key
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image and run the whole pipeline in it
+        run: docker compose up --build --detach api
+      - name: Price a house
+        run: |
+          timeout 60 sh -c 'until curl -sf localhost:8000/health; do sleep 1; done'
+          curl -sf localhost:8000/predict -H "X-API-Key: $HOUSING_API_KEY" \
+            -H "Content-Type: application/json" -d @config/example_house.json | tee price.json
+          grep -q '"comparables":\[{' price.json
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 60

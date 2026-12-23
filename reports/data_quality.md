@@ -38,5 +38,6 @@ Rule: price outside Q1 - k x IQR or Q3 + k x IQR with k = 3. Fences: $0 to $1,60
 | `marts.monthly_seasonality` | 13 | 7 | pass |
 | `marts.bargain_listings` | 1,710 | 11 | pass |
 | `marts.grade_vs_price` | 11 | 7 | pass |
+| `features.house_sales` | 21,419 | 13 | pass |
 
 A failing contract stops the pipeline with a non-zero exit code; a report that shows only passes is therefore the normal state of a completed run. The schemas live in `src/housing_pipeline/schemas.py`.

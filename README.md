@@ -1,164 +1,137 @@
 # housing-data-pipeline
 
-A one-command data and ML pipeline: raw house-sale records become a validated, layered Parquet lake, SQL marts, a tracked price model and an authenticated prediction API.
+Click a spot on the map, describe a house, and get a price, a range, and the five earlier sales it rests on.
 
-I built this to show the data-engineering side of an ML project: contracts between layers, row-level accounting, reproducible runs, honest evaluation and a service around the model. The dataset is small on purpose (21,613 King County, Washington house sales from 2014-15, CC0), so everything runs on a laptop in about a minute.
+![A house placed in Seattle, priced from five similar sales nearby](docs/images/estimate.png)
 
-## Try it in 30 seconds
+Behind that page is a complete data product: a one-command pipeline that turns raw sale records into a validated Parquet lake, SQL marts, a backtested price model and an authenticated API. The data is 21,613 house sales in King County, Washington (2014-15, CC0).
 
-Needs Python 3.13 (3.11+ should work, untested) and `make`.
+| | Before (v0.1) | Now (v0.2) |
+|---|---|---|
+| Average error on later sales the model had not seen | $73,172 (12.7%) | **$67,384 (12.0%)** |
+| Systematic under-pricing in a rising market | -5.4% | **-2.8%** |
+| The same, retrained every month (six-month backtest) | not measured | **-0.8%** |
+| Price range | fixed percentages, taken from the test set | learned per house; built for 80%, hit 78.3% of unseen sales |
+
+The gain comes from one idea taken from appraisers: look at what similar houses nearby sold for. The rest of this page says how that is done without looking into the future, and where the model still fails.
+
+## Run it
+
+With Docker, which is the whole pipeline and the API in one command (about five minutes, mostly model training):
 
 ```bash
 git clone https://github.com/SIEM-06/housing-data-pipeline.git
 cd housing-data-pipeline
-make pipeline                     # venv, download + verify data, ingest, clean, marts, train
-export HOUSING_API_KEY=my-local-key
-make api                          # http://127.0.0.1:8000  (form at /, docs at /docs)
+HOUSING_API_KEY=my-local-key docker compose up --build      # http://127.0.0.1:8000
 ```
 
-In a second terminal:
+With Python 3.12 or newer and `make`:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/predict \
-  -H "X-API-Key: $HOUSING_API_KEY" -H "Content-Type: application/json" \
-  -d '{"sqm_living": 180, "sqm_lot": 520, "sqm_basement": 40, "bedrooms": 3, "bathrooms": 2.25,
-       "floors": 2, "waterfront": false, "view": 0, "condition": 3, "grade": 8,
-       "yr_built": 1995, "yr_renovated": 0, "zipcode": "98052", "lat": 47.68, "long": -122.12}'
+make pipeline                     # venv, download + verify data, every stage
+export HOUSING_API_KEY=my-local-key
+make api                          # http://127.0.0.1:8000  (map at /, API docs at /docs)
 ```
 
-Real response from my run (saved by `make smoke` to [`reports/api_example.json`](reports/api_example.json)):
+From another program:
+
+```bash
+curl -s http://127.0.0.1:8000/predict -H "X-API-Key: $HOUSING_API_KEY" \
+  -H "Content-Type: application/json" -d @config/example_house.json
+```
 
 ```json
 {
-  "predicted_price": 558300.0,
-  "price_range_low": 499600.0,
-  "price_range_high": 720100.0,
-  "range_note": "80% of later sales in the held-out test set fell inside this band around the model's estimate; it is not a guarantee",
-  "model_version": "xgboost-0.1.0-a106cf17",
+  "predicted_price": 585600.0,
+  "price_range_low": 510700.0,
+  "price_range_high": 667900.0,
+  "comparables": [
+    {"sale_date": "2014-06-24", "price": 437000.0, "sqm_living": 175.6, "grade": 8, "distance_km": 0.38, "...": "..."}
+  ],
+  "model_version": "blend-0.2.0-c8e72abf",
   "warnings": []
 }
 ```
 
-A missing or wrong key returns `401`, an impossible house (33 bedrooms, a zipcode outside King County) returns `422` with the offending field, and a server started without `HOUSING_API_KEY` answers `503` instead of serving unauthenticated.
+(Shortened; the full answer is in [`reports/api_example.json`](reports/api_example.json).) A wrong key returns `401`, an impossible house `422` with the offending field, and a server started without a key `503`. A house far from every known sale gets a price with a warning.
 
-Other entry points: `make test`, `make lint`, `make smoke`, `make mlflow-ui`, `make spark`, `make slides`, `make all`. `make help` lists them.
-
-## What problem it solves
-
-A notebook answers a question once. The moment the data changes, or someone else has to run it, the same questions come back: which cells ran, how many rows were thrown away and why, was the model tested on data it would really face, where does the API key live. This project turns that notebook-shaped analysis into something that can be re-run and checked:
-
-- **Layers with contracts.** `raw/` holds the source, typed but untouched. `clean/` holds one row per house with metric units and derived columns. `marts/` holds four SQL aggregates. A [pandera](https://pandera.readthedocs.io/) schema is checked going into and out of every layer, and a failing contract stops the run.
-- **Row-level accounting.** Every run writes a manifest with rows in, rows out, drop reasons and seconds per step ([`reports/run_manifest.json`](reports/run_manifest.json)).
-- **Evaluation that matches the use.** The model is tested on sales that happened *after* its training data, next to the usual random split, so the difference is visible instead of hidden.
-- **A real service boundary.** Request validation, API key from the environment, model version in every response, tests for the unhappy paths.
-
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-    SRC["Source CSV<br/>21,613 rows, SHA-256 pinned"] -->|ingest| RAW["lake/raw<br/>typed Parquet"]
+    SRC["Source CSV<br/>21,613 rows, SHA-256 pinned"] -->|ingest| RAW["lake/raw"]
     RAW -->|clean| CLEAN["lake/clean<br/>21,419 rows"]
     CLEAN -->|"marts (DuckDB SQL)"| MARTS["lake/marts<br/>4 marts"]
-    CLEAN -->|train| MODEL["models/price_model.joblib"]
-    MODEL --> API["FastAPI<br/>/predict, /health, /"]
-    CLEAN -.->|contract| DQ["reports/data_quality.md"]
-    MARTS -.-> AN["reports/analytics.md"]
-    MODEL -.-> MR["reports/model_report.md<br/>MLflow runs"]
-    CFG["config/pipeline.yaml"] -.-> RAW & CLEAN & MARTS & MODEL
+    CLEAN -->|"features: comparable sales"| FEAT["lake/features"]
+    FEAT -->|"train + backtest"| MODEL["price model<br/>+ price range<br/>+ sales index"]
+    MODEL --> API["FastAPI<br/>map, /predict"]
 ```
 
-One CLI drives it: `housing-pipeline run --stage ingest|clean|marts|train|data|all`. Paths and thresholds come from [`config/pipeline.yaml`](config/pipeline.yaml); nothing is hard-coded. Stages overwrite their outputs atomically, so running a stage twice gives the same files. More detail in [`docs/architecture.md`](docs/architecture.md).
+**Contracts between layers.** A [pandera](https://pandera.readthedocs.io/) schema is checked going into and out of every layer (145 checks in the committed run), and a failing contract stops the run. Every step records rows in, rows out, drop reasons and seconds in a [manifest](reports/run_manifest.json).
+
+**Comparable sales, without looking ahead.** For each house the `features` stage finds the ten most similar sales by distance, size, building grade, age and lot, using only sales recorded at least one day earlier. The same rule holds for training rows, test rows and API requests. A test multiplies every later price by 100 and checks that no feature moves.
+
+**Choosing the model on the past.** LightGBM and XGBoost are averaged. The recipe and its settings were chosen on the last fifth of the *training* period; the test period, everything from 2015-03-10 on, was not used to choose.
+
+**Ranges that are checked.** Two quantile models learn how uncertain each kind of house is, from errors the model made on sales it had not seen. A later block of sales then corrects their width ([conformalised quantile regression](https://arxiv.org/abs/1905.03222)).
+
+More in [`docs/architecture.md`](docs/architecture.md).
 
 ## Results
 
-All numbers below are copied from files in [`reports/`](reports/), which the pipeline regenerates.
-
-**Data quality** ([`reports/data_quality.md`](reports/data_quality.md)): 21,613 raw rows, 21,419 clean rows. 194 rows dropped: 177 earlier sales of houses that sold twice, 13 with no bedrooms, 1 with 33 bedrooms, 3 with no bathroom. 422 sales above $1,605,150 (3 x IQR) are flagged, not deleted: they are expensive houses, not errors.
-
-**Analytics** ([`reports/analytics.md`](reports/analytics.md)): the median price per m² ranges from $6,081 (zipcode 98039) to $1,566 (98023), a factor of 3.9. Sales bottom out in January and peak in April; price per m² rises from December 2014 into spring 2015.
-
-**Model** ([`reports/model_report.md`](reports/model_report.md)), time split: trained on 17,090 sales before 2015-03-10, tested on the 4,329 sales after.
+Trained on 17,090 sales before 2015-03-10, tested on the 4,329 after. Every number is in [`reports/model_report.md`](reports/model_report.md), which the pipeline regenerates.
 
 | Model | MAE (95% CI) | MAPE | R² | Bias |
 |---|---|---|---|---|
-| LightGBM | $72,098 ($69,095 to $75,197) | 12.6% | 0.889 | -5.3% |
-| HistGradientBoosting | $72,467 ($69,533 to $75,515) | 12.7% | 0.891 | -5.4% |
-| **XGBoost** (served) | $73,172 ($70,184 to $76,354) | 12.7% | 0.884 | -5.4% |
-| Ridge regression | $89,726 ($85,909 to $93,624) | 15.2% | 0.819 | -3.8% |
-| HistGradientBoosting without location | $119,668 ($115,465 to $123,908) | 21.8% | 0.748 | -2.0% |
-| Zipcode median baseline | $157,791 ($150,445 to $165,744) | 25.6% | 0.342 | -1.7% |
-| Mean baseline | $224,421 ($215,905 to $234,050) | 41.6% | -0.062 | +9.7% |
+| **LightGBM + XGBoost** (served) | $67,384 ($64,610 to $70,302) | 12.0% | 0.899 | -2.8% |
+| The same without comparable sales | $72,694 ($69,609 to $75,905) | 12.6% | 0.884 | -5.4% |
+| Ridge regression, with comparable sales | $72,396 ($69,349 to $75,589) | 12.6% | 0.885 | -3.3% |
+| Zipcode median | $157,791 ($150,445 to $165,744) | 25.6% | 0.342 | -1.7% |
 
-What I take from it:
+Comparable sales cut the error by $5,310 per house (95% CI $4,037 to $6,641). They also lift plain ridge regression from $89,726 in v0.1 to $72,396, level with boosted trees that lack them.
 
-- **Random vs time split.** The same XGBoost recipe scores MAE $64,650 on a random split and $73,172 on the time split, and its average signed error goes from +1.6% to -5.4%. Prices rose during the 13 months; a model trained on earlier sales under-prices later ones. The random split hides that. I quote the time-split number.
-- **Location is most of the signal.** Removing zipcode and coordinates costs about $47,000 of MAE. Permutation importance ranks zipcode, living area and latitude first.
-- **The three boosted-tree libraries are interchangeable here.** XGBoost had the lowest validation error, so it is the champion. On the test set LightGBM came out about $1,100 better. I did not switch afterwards, because choosing the test-set winner would turn the test set into a tuning set.
-- **Weakest where it matters most in dollars.** Above $1M the MAPE is 17.2% and the model under-prices by 13.0% on average.
+### Would it have kept up with the market?
 
-![Model comparison](reports/figures/model_comparison.png)
+![Signed error by month for three policies](reports/figures/backtest_bias.png)
 
-![Random vs time split](reports/figures/model_split_comparison.png)
+The backtest replays six months, December 2014 to May 2015. A model frozen in December drifts to 6.7% too low by May; refitting on the first of each month holds it at 2.0%. Comparable sales alone slow the drift a little and do not stop it. **Retraining is what keeps this model usable.**
 
-## What makes it more than a notebook
+### Where it is weak
 
-| Concern | How it is handled |
-|---|---|
-| Reproducibility | Source file pinned to a commit and a SHA-256; seeds fixed; one config file; `make pipeline` from a clean clone |
-| Data contracts | pandera schemas at each boundary, 132 checks across 6 datasets in the committed run |
-| Auditability | Run manifest with row counts, drop reasons and timings per step |
-| Idempotency | Atomic overwrite of each layer; tests assert a second run produces identical files |
-| Leakage | Zipcode target encoding fitted inside the scikit-learn pipeline on training rows only; a test changes test-set prices and asserts predictions do not move |
-| Model selection | Champion picked on a validation slice of the training period, test set scored once |
-| Uncertainty | Bootstrap 95% CIs on every metric; paired bootstrap between models |
-| Tracking | MLflow (local SQLite store), summary exported to [`reports/mlflow_runs.md`](reports/mlflow_runs.md) |
-| Serving | FastAPI, pydantic validation, `X-API-Key` from the environment, fails closed without a key |
-| Tests | 93 pytest tests on synthetic fixtures, no network; ruff lint and format; GitHub Actions workflow |
+| Actual price | Sales | MAPE | Bias |
+|---|---|---|---|
+| under $300k | 790 | 16.4% | +7.3% |
+| $300k to $1M | 3,217 | 10.2% to 11.4% | -2.9% to -7.0% |
+| over $1M | 322 | 15.3% | -9.3% |
 
-## Right-sizing: DuckDB here, Spark when it is needed
+- Cheap houses are priced too high and expensive ones too low. Under $300k this got worse than in v0.1 (+3.8% then), the price of a gain everywhere else.
+- When the range misses, it misses low: 14.6% of sales closed above it and 7.1% below, because the market was rising.
+- On a random split comparable sales do not help ($63,696 with, $63,291 without). Their value is news about the market, and a random split already leaks that news. I quote the time split.
+- The test compares like with like in one respect only: the comparables of a test sale include sales up to the day before it, so the index has to be kept current in real use.
 
-For 21,419 rows DuckDB is the right tool: the four marts build in about 0.1 s in-process, with nothing to operate. The same zipcode aggregation is also written in PySpark ([`spark/zipcode_price_per_sqm.py`](spark/zipcode_price_per_sqm.py)). I ran it locally (Spark 4.3.0, `local[2]`): it produced numbers identical to the DuckDB mart ([`reports/spark_check.md`](reports/spark_check.md)) and took 15 to 34 seconds, nearly all of it JVM start-up. [`docs/scaling.md`](docs/scaling.md) says when that trade flips and maps each stage to managed cloud services.
+## Status
 
-## Status: what is and is not verified
+Checked on 2026-12-23, Linux, Python 3.13:
 
-Verified on Linux, Python 3.13, 4 CPU cores, on 2026-12-21:
+- Full pipeline: 29 steps in 221 seconds on 4 busy cores.
+- Tests: 101 passed on synthetic data, no network. Lint and format clean.
+- Docker: image built, the pipeline run inside it, and the API asked for a price. CI repeats this with `docker compose` on every push.
+- PySpark: one mart was cross-checked against DuckDB with identical numbers in v0.1 ([`reports/spark_check.md`](reports/spark_check.md)); the clean layer has not changed since.
 
-- `make pipeline` end to end from a fresh clone, including the download and checksum.
-- `pytest`: 93 passed. `ruff check` and `ruff format --check`: clean.
-- The API was started and every endpoint called (`make smoke`); the example above is its real output.
-- The PySpark job ran locally and matched DuckDB.
+Not done: nothing is deployed to a cloud ([`docs/scaling.md`](docs/scaling.md) maps each stage to managed services as a design), and there is no scheduler. A monthly retrain is one command, but nothing runs it for you.
 
-Not verified:
-
-- **Docker.** `Dockerfile` and `docker-compose.yml` are written and `docker compose config` accepts the compose file, but the image was not built or run: no Docker daemon was available in the environment I worked in.
-- **GitHub Actions.** The workflow file is included but has not run on GitHub yet.
-- **Cloud.** Nothing was deployed. The cloud mapping in `docs/scaling.md` is a design, not an experience report.
-- **Other Python versions and operating systems.**
-
-Run time: the full pipeline took 33 to 68 seconds on a quiet 4-core machine and up to 6 minutes when the machine was shared with other jobs. Almost all of it is model training; the three data stages together take about a second.
-
-## Limitations
-
-- One county and 13 months of 2014-15 sales. The model knows nothing about today's prices and should not be used to value a real house.
-- No trend feature, so it lags a rising market (the -5.4% bias above). A production version would retrain on a rolling window.
-- Hyper-parameters are reasonable defaults, not tuned. The point of the comparison is the method, not a leaderboard score.
-- A single time-based cut, not a rolling-origin backtest.
-- The price range in the API is an empirical band from one test set, not a calibrated interval.
-- "Bargain" listings are relative to price per m² only; they ignore lot size, view and street.
-
-More in [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md) and [`docs/DATA.md`](docs/DATA.md).
+**Do not value a real house with this.** It knows one county and 13 months that ended in May 2015.
 
 ## Repository map
 
 ```
 config/pipeline.yaml      paths, thresholds, model settings
-src/housing_pipeline/     package: stages, schemas, transforms, sql/, modelling, serving, CLI
-app/                      FastAPI service and the demo form
-scripts/                  download_data.py, smoke_api.py, build_slides.py
-spark/                    optional PySpark version of the zipcode mart
-tests/                    pytest suite (synthetic fixtures)
+src/housing_pipeline/     stages, schemas, sql/, comps, modelling, backtest, intervals, serving, CLI
+app/                      FastAPI service and the map page
 reports/                  generated: data quality, analytics, model report, figures, manifest
-docs/                     architecture, model card, data sheet, scaling notes, slides, Turkish explainer
+docs/                     architecture, model card, data sheet, scaling notes, slides, Turkish guide
+spark/                    optional PySpark version of one mart
+tests/                    pytest suite
 ```
 
 ## How this was built

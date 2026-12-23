@@ -1,4 +1,4 @@
-"""The data stages: ingest (CSV -> raw), clean (raw -> clean).
+"""The data stages: ingest (CSV -> raw), clean (raw -> clean), features (clean -> features).
 
 Each stage reads one layer, validates its input contract, applies its steps while
 recording row counts in the manifest, validates the output contract and writes
@@ -12,11 +12,18 @@ from typing import Any
 import pandas as pd
 
 from housing_pipeline import transforms
+from housing_pipeline.comps import COMP_FEATURES, ComparableSales
 from housing_pipeline.config import PipelineConfig
 from housing_pipeline.io import sha256_of, write_parquet_atomic
 from housing_pipeline.logging_utils import get_logger
 from housing_pipeline.manifest import RunManifest
-from housing_pipeline.schemas import RAW_SCHEMA, ValidationResult, clean_schema, validate
+from housing_pipeline.schemas import (
+    RAW_SCHEMA,
+    ValidationResult,
+    clean_schema,
+    features_schema,
+    validate,
+)
 
 log = get_logger("stages")
 
@@ -129,3 +136,26 @@ def run_clean(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
         "raw_frame": raw,
         "clean_frame": clean,
     }
+
+
+def run_features(config: PipelineConfig, manifest: RunManifest) -> ValidationResult:
+    """``lake/clean`` -> ``lake/features``: every sale with its comparable earlier sales."""
+    if not config.clean_path.exists():
+        raise FileNotFoundError(f"{config.clean_path} not found. Run the clean stage first.")
+    clean = pd.read_parquet(config.clean_path)
+    with manifest.step("features", "add_comparable_sales", rows_in=len(clean)) as step:
+        comps = ComparableSales(clean, k=config.modelling.comparables)
+        frame = pd.concat([clean, comps.features(clean)], axis=1)
+        step.rows_out = len(frame)
+        without = int(frame[COMP_FEATURES[0]].isna().sum())
+        step.details = {"comparables": comps.k, "rows_without_history": without}
+    with manifest.step("features", "validate_features_schema", rows_in=len(frame)) as step:
+        result = validate(frame, features_schema())
+        step.rows_out = len(frame)
+        step.details = {"checks_run": result.checks_run, "passed": result.passed}
+    with manifest.step("features", "write_features_parquet", rows_in=len(frame)) as step:
+        write_parquet_atomic(frame, config.features_path)
+        step.rows_out = len(frame)
+    manifest.add_output("features.house_sales", config.features_path, len(frame), root=config.root)
+    log.info("features.done", rows=len(frame), path=str(config.features_path))
+    return result

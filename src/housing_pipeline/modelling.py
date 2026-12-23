@@ -27,7 +27,8 @@ from matplotlib.ticker import FuncFormatter
 from sklearn.inspection import permutation_importance
 from threadpoolctl import threadpool_limits
 
-from housing_pipeline import __version__, plotting, tracking
+from housing_pipeline import __version__, backtest, plotting, tracking
+from housing_pipeline.comps import ComparableSales
 from housing_pipeline.config import PipelineConfig
 from housing_pipeline.evaluation import (
     bootstrap_ci,
@@ -43,6 +44,7 @@ from housing_pipeline.features import (
     build_model,
     feature_frame,
 )
+from housing_pipeline.intervals import PriceInterval
 from housing_pipeline.io import write_text
 from housing_pipeline.logging_utils import get_logger
 from housing_pipeline.manifest import RunManifest
@@ -117,11 +119,11 @@ def evaluate_split(
 
 
 def run_train(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
-    """``lake/clean`` -> metrics, figures, MLflow runs and ``models/price_model.joblib``."""
-    if not config.clean_path.exists():
-        raise FileNotFoundError(f"{config.clean_path} not found. Run the clean stage first.")
+    """``lake/features`` -> metrics, figures, MLflow runs and ``models/price_model.joblib``."""
+    if not config.features_path.exists():
+        raise FileNotFoundError(f"{config.features_path} not found. Run the features stage first.")
     cfg = config.modelling
-    clean = pd.read_parquet(config.clean_path)
+    clean = pd.read_parquet(config.features_path)
     experiment_id = tracking.setup_experiment(config.mlflow_dir, cfg.experiment_name)
 
     splits: dict[str, Split] = {}
@@ -173,10 +175,22 @@ def run_train(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
             .sort_values("mae_increase", ascending=False)
             .reset_index(drop=True)
         )  # fmt: skip
-        ratio = y_time / champion_pred
-        interval = {"level": 0.8, "low_ratio": float(np.quantile(ratio, 0.1)),
-                    "high_ratio": float(np.quantile(ratio, 0.9))}  # fmt: skip
         step.details = {"champion": champion}
+
+    with manifest.step("train", "backtest", rows_in=len(clean)) as step:
+        retrained = backtest.walk_forward(champion, config, clean)
+        history = backtest.run_backtest(champion, retrained, config, clean)
+        step.rows_out = len(retrained)
+
+    with manifest.step("train", "price_range") as step:
+        log_ratio = np.log(clean.loc[retrained.index, TARGET] / retrained)
+        test = splits["time"].test
+        before = log_ratio.index[clean.loc[log_ratio.index, "sale_date"] < test["sale_date"].min()]
+        interval = evaluate_interval(
+            _fit_interval(clean.loc[before], log_ratio.loc[before], config), test, champion_pred
+        )
+        final_interval = _fit_interval(clean.loc[log_ratio.index], log_ratio, config)
+        step.details = {"test_coverage": interval["test_coverage"]}
 
     with manifest.step("train", "refit_and_save_model", rows_in=len(clean)) as step:
         final_model = build_model(champion, cfg.models, cfg.seed, n_threads=cfg.n_threads)
@@ -192,12 +206,19 @@ def run_train(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
             "trained_rows": len(clean),
             "features": FEATURE_COLUMNS,
             "reference_year": int(clean["sale_year"].max()),
+            "priced_as_of": (clean["sale_date"].max() + pd.Timedelta(days=1)).date().isoformat(),
             "known_zipcodes": sorted(clean["zipcode"].unique().tolist()),
             "evaluation": {"split": "time", **time_results[champion]["test"]},
             "interval": interval,
         }
         config.models_dir.mkdir(parents=True, exist_ok=True)
-        joblib.dump({"model": final_model, "metadata": metadata}, config.model_path)
+        bundle = {
+            "model": final_model,
+            "interval": final_interval,
+            "comps": ComparableSales(clean, k=cfg.comparables),
+            "metadata": metadata,
+        }
+        joblib.dump(bundle, config.model_path, compress=3)
         write_text(config.models_dir / "price_model.json", json.dumps(metadata, indent=2))
         step.rows_out = len(clean)
         step.details = {"model_version": version}
@@ -230,6 +251,7 @@ def run_train(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
             "permutation_importance": importance_table.to_dict(orient="records"),
             "interval": interval,
         },
+        "backtest": history,
     }
     with manifest.step("train", "reports_and_figures") as step:
         write_text(config.reports_dir / "model_metrics.json", json.dumps(summary, indent=2))
@@ -238,12 +260,40 @@ def run_train(config: PipelineConfig, manifest: RunManifest) -> dict[str, Any]:
             _fig_split_bias(summary, config),
             _fig_residual_bands(bands, summary, config),
             _fig_importance(importance_table, summary, config),
+            backtest.figure(history, config),
         ]
         table = tracking.runs_table(experiment_id, manifest.run_id)
         write_text(config.reports_dir / "mlflow_runs.md", _render_mlflow_table(table, config))
         write_text(config.reports_dir / "model_report.md", render_model_report(summary))
         step.details = {"figures": [p.name for p in figures], "mlflow_runs": len(table)}
     return summary
+
+
+def _fit_interval(frame: pd.DataFrame, log_ratio: pd.Series, config: PipelineConfig) -> Any:
+    cfg = config.modelling
+    return PriceInterval.fit(
+        feature_frame(frame), log_ratio.to_numpy(),
+        level=cfg.interval_level, seed=cfg.seed, n_threads=cfg.n_threads,
+    )  # fmt: skip
+
+
+def evaluate_interval(
+    interval: PriceInterval, test: pd.DataFrame, estimate: np.ndarray
+) -> dict[str, Any]:
+    """Share of test sales inside their range, overall and by estimated price."""
+    low, high = interval.predict(feature_frame(test), estimate)
+    actual = test[TARGET].to_numpy()
+    inside, width = (actual >= low) & (actual <= high), (high - low) / estimate
+    fifth = pd.qcut(estimate, 5, labels=False)
+    return {
+        "level": interval.level,
+        "test_coverage": float(inside.mean()),
+        "median_width": float(np.median(width)),
+        "too_low": float((actual > high).mean()),
+        "too_high": float((actual < low).mean()),
+        "coverage_by_estimate_fifth": [float(inside[fifth == i].mean()) for i in range(5)],
+        "width_by_estimate_fifth": [float(np.median(width[fifth == i])) for i in range(5)],
+    }
 
 
 # --------------------------------------------------------------------------- figures
@@ -420,7 +470,8 @@ def render_model_report(summary: dict[str, Any]) -> str:
         f"the random split and MAE ${t['mae']:,.0f} / MAPE {t['mape']:.1%} on the time split. "
         f"Its mean signed error moves from {r['bias_pct']:+.1%} to {t['bias_pct']:+.1%}: trained "
         "on earlier sales, it prices later sales too low on average, because prices rose during "
-        "the 13 months and the model has no way to know that. A random split hides this by "
+        "the 13 months. Comparable sales bring part of that rise into the features, not all of "
+        "it. A random split hides this by "
         "letting the model see sales from every month. The time-split number is the one to quote "
         "for a model that will price future sales.",
         "",
@@ -498,19 +549,41 @@ def render_model_report(summary: dict[str, Any]) -> str:
     ]
     for row in champ["permutation_importance"][:10]:
         lines.append(f"| `{row['feature']}` | ${row['mae_increase']:,.0f} | ${row['std']:,.0f} |")
-    interval = champ["interval"]
+    interval, history = champ["interval"], summary["backtest"]
     lines += [
         "",
         "![Permutation importance](figures/model_permutation_importance.png)",
         "",
+        "## Would it have kept up? Walk-forward backtest",
+        "",
+        f"{history['sales']:,} sales from {history['frozen_at']} on. The retrained model is "
+        "refitted at the start of every month on all sales so far; the frozen ones stop learning "
+        f"on {history['frozen_at']}.",
+        "",
+        "| Policy | MAE | MAPE | Bias |",
+        "|---|---|---|---|",
+    ]
+    for label, result in history["policies"].items():
+        m = result["overall"]
+        lines.append(f"| {label} | ${m['mae']:,.0f} | {m['mape']:.1%} | {m['bias_pct']:+.1%} |")
+    fifths = ", ".join(f"{c:.0%}" for c in interval["coverage_by_estimate_fifth"])
+    lines += [
+        "",
+        "![Bias by month](figures/backtest_bias.png)",
+        "",
+        "## Price range",
+        "",
+        f"The range should contain {interval['level']:.0%} of sales. Fitted on walk-forward "
+        f"errors before the test period, it contained {interval['test_coverage']:.1%} of the test "
+        f"sales ({interval['too_low']:.1%} sold above it, {interval['too_high']:.1%} below). "
+        f"Its median width is {interval['median_width']:.0%} of the estimate. From the cheapest "
+        f"to the dearest fifth of estimates the hit rate is {fifths}.",
+        "",
         "## Served model",
         "",
         f"Version `{champ['model_version']}`: the champion recipe refitted on all "
-        f"{summary['rows']:,} clean rows. The metrics above describe the recipe on held-out later "
-        "sales; the refitted artefact itself has no held-out score. The API's price range "
-        f"multiplies the prediction by {interval['low_ratio']:.3f} and "
-        f"{interval['high_ratio']:.3f}, "
-        "the 10th and 90th percentiles of actual/predicted on the time-split test set, i.e. an "
-        "empirical 80% band measured on that set, not a guarantee.",
+        f"{summary['rows']:,} clean rows, with the price range refitted on all walk-forward "
+        "errors. The metrics above describe the recipe on held-out later sales; the refitted "
+        "artefact itself has no held-out score.",
     ]
     return "\n".join(lines)

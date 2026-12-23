@@ -18,11 +18,83 @@
     "long": -122.12
   },
   "response": {
-    "predicted_price": 558300.0,
-    "price_range_low": 499600.0,
-    "price_range_high": 720100.0,
-    "range_note": "80% of later sales in the held-out test set fell inside this band around the model's estimate; it is not a guarantee",
-    "model_version": "xgboost-0.1.0-a106cf17",
+    "predicted_price": 585600.0,
+    "price_range_low": 510700.0,
+    "price_range_high": 667900.0,
+    "range_note": "built to contain 80% of sales; on later sales it had not seen it contained 78%. Not a guarantee",
+    "comparables": [
+      {
+        "sale_date": "2014-06-24",
+        "price": 437000.0,
+        "sqm_living": 175.6,
+        "price_per_sqm": 2489.0,
+        "bedrooms": 4,
+        "bathrooms": 2.5,
+        "grade": 8,
+        "yr_built": 1980,
+        "zipcode": "98052",
+        "lat": 47.6796,
+        "long": -122.115,
+        "distance_km": 0.38
+      },
+      {
+        "sale_date": "2014-05-20",
+        "price": 675000.0,
+        "sqm_living": 184.9,
+        "price_per_sqm": 3651.0,
+        "bedrooms": 3,
+        "bathrooms": 2.25,
+        "grade": 8,
+        "yr_built": 1987,
+        "zipcode": "98052",
+        "lat": 47.6801,
+        "long": -122.115,
+        "distance_km": 0.38
+      },
+      {
+        "sale_date": "2014-07-07",
+        "price": 542500.0,
+        "sqm_living": 189.5,
+        "price_per_sqm": 2862.0,
+        "bedrooms": 3,
+        "bathrooms": 2.5,
+        "grade": 8,
+        "yr_built": 1987,
+        "zipcode": "98052",
+        "lat": 47.679,
+        "long": -122.113,
+        "distance_km": 0.54
+      },
+      {
+        "sale_date": "2014-10-09",
+        "price": 500000.0,
+        "sqm_living": 160.7,
+        "price_per_sqm": 3111.0,
+        "bedrooms": 3,
+        "bathrooms": 2.25,
+        "grade": 8,
+        "yr_built": 1988,
+        "zipcode": "98052",
+        "lat": 47.6809,
+        "long": -122.119,
+        "distance_km": 0.13
+      },
+      {
+        "sale_date": "2014-09-18",
+        "price": 540000.0,
+        "sqm_living": 159.8,
+        "price_per_sqm": 3379.0,
+        "bedrooms": 3,
+        "bathrooms": 2.5,
+        "grade": 8,
+        "yr_built": 1987,
+        "zipcode": "98052",
+        "lat": 47.6791,
+        "long": -122.113,
+        "distance_km": 0.54
+      }
+    ],
+    "model_version": "blend-0.2.0-c8e72abf",
     "warnings": []
   },
   "status_codes": {

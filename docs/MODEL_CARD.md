@@ -6,78 +6,93 @@ Numbers come from `reports/model_metrics.json` and `reports/model_report.md`, ge
 
 | | |
 |---|---|
-| Task | Regression: sale price in USD of a single-family home |
-| Served model | XGBoost regressor on log price, version `xgboost-0.1.0-a106cf17` |
-| Inputs | 19 features: areas (m²), rooms, floors, waterfront, view, condition, grade, year built, renovation flag, age, latitude, longitude, zipcode (target-encoded) |
+| Task | Regression: sale price in USD of a single-family home, with a price range |
+| Served model | Average of LightGBM and XGBoost on log price, version `blend-0.2.0-c8e72abf` |
+| Inputs | 19 facts about the house and its location, plus 5 features from comparable earlier sales |
 | Training data | 21,419 cleaned King County sales, May 2014 to May 2015 |
-| Evaluation | Trained on sales before 2015-03-10, tested on the 4,329 sales after |
-| Headline result | MAE $73,172 (95% CI $70,184 to $76,354), MAPE 12.7%, R² 0.884 |
+| Evaluation | Trained on sales before 2015-03-10, tested on the 4,329 sales after; six-month walk-forward backtest |
+| Headline result | MAE $67,384 (95% CI $64,610 to $70,302), MAPE 12.0%, R² 0.899, bias -2.8% |
+| Price range | Built to contain 80% of sales; contained 78.3% of the test sales |
 
 ## Intended use
 
 - A portfolio demonstration of a full data-to-API pipeline.
-- A teaching example for time-based evaluation, leakage-safe encoding and data contracts.
+- A teaching example for time-based evaluation, features that cannot look ahead, and ranges with a measured hit rate.
 
 ## Not intended use
 
 - Valuing a real property, setting a listing price or negotiating a purchase.
 - Any decision about a person: lending, insurance, tenant screening, tax assessment.
-- Anywhere outside King County, or for any period other than 2014-15, without retraining. Prices are at the 2014-15 level.
+- Anywhere outside King County, or for any period after May 2015, without new data.
 
 ## Data
 
 See [`DATA.md`](DATA.md). Public sale records, CC0. One row per house (latest sale), 194 invalid or duplicate rows removed, 422 very expensive sales flagged and kept.
 
-The prediction is defined as: the price of a house on the day it sells, from facts known before the sale. Columns derived from the price (`price_per_sqm`, `is_price_outlier`) are excluded from the features and a test guards that.
+The prediction is defined as: the price of a house on the day it sells, from facts known before the sale. Columns derived from its own price are excluded, and a test guards that.
 
-## Training
+## Comparable sales
+
+For each house, the ten most similar sales recorded at least one day earlier. Similarity mixes distance on the ground with differences in living area, building grade, age and lot size (`comps.py` lists the scales). Their distance-weighted price per m² becomes the main feature, together with how far away, how varied and how recent they are. Houses with fewer than 30 earlier sales get missing values, which the trees handle.
+
+## Training and selection
 
 - Target: `log(price)`, predictions converted back to dollars.
 - Zipcode: smoothed target encoding fitted inside the pipeline on training rows only, cross-fitted in 5 folds.
-- Hyper-parameters: fixed defaults in `config/pipeline.yaml` (800 trees, learning rate 0.04, depth 6, row and column subsampling 0.8). Not tuned.
-- Champion selection: lowest validation MAE on the time split (validation = latest 20% of the training period). XGBoost $63,607, LightGBM $63,950, HistGradientBoosting $64,336.
-- Served artefact: the champion recipe refitted on all 21,419 rows. The refitted model has no held-out score of its own; the metrics below describe the recipe.
+- Settings (700 trees, learning rate 0.04, column share 0.6, stronger regularisation) were tuned by hand on the validation slice, the latest 20% of the training period.
+- Champion: lowest validation MAE. Blend $61,742, LightGBM $61,957, XGBoost $62,128, blend without comparables $63,173, ridge $66,826.
+- A calendar feature was tried and rejected because it did not help on validation ($62,295). On the test period it would have given a lower error. I kept the choice that validation supported.
+- Served artefact: the champion recipe refitted on all 21,419 rows. The refitted model has no held-out score of its own.
 
 ## Metrics
 
-Time split (test = sales from 2015-03-10 on):
+Time split:
 
 | Model | MAE | MAPE | R² | Bias |
 |---|---|---|---|---|
-| XGBoost (served) | $73,172 | 12.7% | 0.884 | -5.4% |
-| LightGBM | $72,098 | 12.6% | 0.889 | -5.3% |
-| HistGradientBoosting | $72,467 | 12.7% | 0.891 | -5.4% |
-| Ridge regression | $89,726 | 15.2% | 0.819 | -3.8% |
-| Zipcode median baseline | $157,791 | 25.6% | 0.342 | -1.7% |
-| Mean baseline | $224,421 | 41.6% | -0.062 | +9.7% |
+| LightGBM + XGBoost (served) | $67,384 | 12.0% | 0.899 | -2.8% |
+| LightGBM | $67,560 | 12.1% | 0.900 | -2.8% |
+| XGBoost | $67,835 | 12.0% | 0.896 | -2.8% |
+| HistGradientBoosting | $68,350 | 12.2% | 0.894 | -2.7% |
+| Ridge regression | $72,396 | 12.6% | 0.885 | -3.3% |
+| LightGBM + XGBoost, no comparable sales | $72,694 | 12.6% | 0.884 | -5.4% |
 
-Random split, same recipe: MAE $64,650, MAPE 11.8%, R² 0.888, bias +1.6%. The gap to the time split is the cost of predicting forward in a rising market, and the reason the time-split numbers are the ones to quote.
+The blend and LightGBM alone are statistically tied.
 
-Paired bootstrap on the time-split test rows: XGBoost beats ridge by $16,554 of MAE (95% CI $14,204 to $18,924). It is statistically tied with HistGradientBoosting, and LightGBM is better by $1,074 (95% CI $215 to $2,109). The champion was not changed after seeing the test set.
+Backtest, 8,425 sales from December 2014 to May 2015:
 
-### By price band (time split, XGBoost)
+| Policy | MAE | MAPE | Bias |
+|---|---|---|---|
+| Retrained monthly | $62,905 | 11.8% | -0.8% |
+| Frozen on 2014-12-01 | $66,762 | 12.2% | -2.7% |
+| Frozen, no comparable sales | $68,264 | 12.4% | -3.1% |
+
+Settings were tuned on data that overlaps the first months of the backtest, so read it as a comparison of policies, not as a fresh accuracy estimate.
+
+### By price band (time split)
 
 | Actual price | n | MAE | MAPE | Bias |
 |---|---|---|---|---|
-| under $300k | 790 | $34,065 | 15.2% | +3.8% |
-| $300k-$450k | 1,235 | $43,728 | 11.7% | -5.3% |
-| $450k-$650k | 1,166 | $58,865 | 10.9% | -7.0% |
-| $650k-$1M | 816 | $98,561 | 12.5% | -9.2% |
-| over $1M | 322 | $269,512 | 17.2% | -13.0% |
+| under $300k | 790 | $36,124 | 16.4% | +7.3% |
+| $300k-$450k | 1,235 | $39,444 | 10.5% | -2.9% |
+| $450k-$650k | 1,166 | $54,604 | 10.2% | -4.8% |
+| $650k-$1M | 816 | $89,921 | 11.4% | -7.0% |
+| over $1M | 322 | $240,404 | 15.3% | -9.3% |
 
-Sales flagged as price outliers (n=81 in the test set): MAE $470,229, MAPE 20.1%, bias -18.1%.
+### Price range
+
+80% was the target. By fifth of the estimate, cheapest to dearest, the hit rate was 75%, 79%, 79%, 79% and 80%. The median range is 35% of the estimate wide. Misses are lopsided: 14.6% of sales closed above the range, 7.1% below.
 
 ## Limitations and risks
 
-- **Time drift.** Trained on earlier sales, the model under-prices later ones by 5.4% on average. There is no trend or calendar feature, by choice: with 13 months of data a tree model cannot extrapolate a trend, so I measured the drift instead of hiding it.
-- **Expensive homes.** Error grows with price and the bias is strongly negative above $1M. Few training examples, and what makes those homes expensive (view quality, finish, exact waterfront position) is barely in the data.
-- **Cheap homes are over-priced** (+3.8% bias under $300k): the usual regression to the mean.
-- **Location proxies.** Zipcode and coordinates carry most of the signal. Location correlates with income and neighbourhood demographics, which is why the model must not feed decisions about people.
-- **One test window.** A single cut in March 2015, not a rolling backtest. The result could differ for another window.
-- **The API price range is empirical.** It multiplies the estimate by 0.895 and 1.290, the 10th and 90th percentiles of actual/predicted on the time-split test set. It reflects that test set (including its upward drift), not a calibrated probability.
-- **Unknown zipcodes** fall back to the county-wide average and the API says so in `warnings`.
-- **Inputs are trusted as given.** `grade`, `condition` and `view` are assessor scores; a user who guesses them will get a guess back.
+- **Time drift.** A frozen model falls behind a moving market by about 1.4 percentage points a month here. It needs retraining, and the sales index behind the comparables needs to be current.
+- **Both ends.** Cheap homes are over-priced and expensive ones under-priced. What makes a home expensive (view quality, finish, exact waterfront position) is barely in the data.
+- **Comparables can mislead.** Neighbouring sales carry whatever was unusual about them. The API returns them so that a person can judge.
+- **Location proxies.** Location correlates with income and neighbourhood demographics, which is why the model must not feed decisions about people.
+- **Coverage is an average.** 78% of sales on this test period, not a promise for one house.
+- **Unknown zipcodes and remote locations** are answered with a warning.
+- **Inputs are trusted as given.** `grade`, `condition` and `view` are assessor scores; a guess in gives a guess out.
 
 ## Maintenance a real deployment would need
 
-Retraining on a rolling window, monitoring the signed error on new sales, alerting on input drift (zipcode mix, size distribution), and a human in the loop for any use beyond a rough estimate. None of this exists in the repository.
+A monthly retrain, a daily refresh of the sales index, the signed error on new sales as the main alarm, checks on input drift, and a person in the loop for any use beyond a rough estimate. The backtest shows what the first two are worth; none of it is automated here.
