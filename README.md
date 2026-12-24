@@ -125,7 +125,7 @@ XGBoost was chosen on validation data, before the test set was opened; on the te
 Checked on 2026-12-24, Linux, Python 3.13:
 
 - Full pipeline: 25 steps in 113 seconds on 4 busy cores.
-- Tests: 110 passed on synthetic data, no network. Lint and format clean.
+- Tests: 111 passed on synthetic data, no network. Lint and format clean.
 - Docker: CI builds the image, runs the pipeline inside it and asks the API for a price on every push.
 - PySpark: one mart recomputed with Spark gives identical numbers ([`reports/spark_check.md`](reports/spark_check.md)).
 

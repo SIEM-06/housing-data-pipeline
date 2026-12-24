@@ -110,3 +110,13 @@ def test_write_parquet_atomic_overwrites_and_leaves_no_temp(tmp_path: Path) -> N
     write_parquet_atomic(pd.DataFrame({"x": [3]}), target)
     assert pd.read_parquet(target)["x"].tolist() == [3]
     assert [p.name for p in target.parent.iterdir()] == ["b.parquet"]
+
+
+def test_verify_csv_accepts_a_byte_order_mark(project: PipelineConfig) -> None:
+    """The published file starts with one."""
+    marked = project.csv_path.with_name("marked.csv")
+    marked.write_bytes(
+        b"\xef\xbb\xbf" + project.csv_path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    )
+    rows = len(pd.read_csv(marked))
+    assert verify_csv(marked, sha256=sha256_of(marked), expected_rows=rows)["rows"] == rows

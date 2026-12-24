@@ -56,7 +56,7 @@ Bu dosya senin için, Arda. Projeyi mülakatta kendi cümlelerinle anlatabilmen 
 | `modelling.py` | Modelleri eğitir, MLflow'a yazar, şampiyonu seçer, rapor ve grafikleri üretir | Deney takibi olmadan "hangi ayarla hangi sonucu almıştım" unutulur |
 | `serving.py` + `app/main.py` | İsteği doğrular; tahmin, aralık, emsaller, sürüm döner; harita sayfasını sunar | Başka bir programın çağırabileceği bir servis olsun |
 | `spark/` | Aynı ilçe hesabının PySpark hali | Mantığın motora bağlı olmadığını gösterir |
-| `tests/` | 110 test, sahte (sentetik) veriyle, internet gerektirmez | Her dönüşümün, sözleşmenin, API'nin hem doğru hem hatalı durumları sınanır |
+| `tests/` | 111 test, sahte (sentetik) veriyle, internet gerektirmez | Her dönüşümün, sözleşmenin, API'nin hem doğru hem hatalı durumları sınanır |
 
 ### Küçük örnek: ofisler neden ayrılıyor
 
@@ -174,7 +174,7 @@ Göztepe'de 95 m² ile 190 m² iki daire olsun. Toplam fiyatı tahmin eden model
 | 6 | Tarayıcıda `http://127.0.0.1:8000` | Haritada kendi mahalleni seç, anahtarı gir, "Estimate price"; sonra başka bir mahalleye tıkla ve tekrar iste | "Fiyat, aralık ve karşılaştırdığı beş daire. Aynı daire Esenyurt'ta çok daha ucuz." |
 | 7 | Net alanı brütten büyük yap | Hata mesajı | "Geçersiz girdi 422 dönüyor." |
 | 8 | Anahtarı yanlış gir | "Missing or invalid API key" | "Yanlış anahtar 401." |
-| 9 | `make test` | "110 passed" | "Testler internet istemiyor, sahte veriyle çalışıyor." |
+| 9 | `make test` | "111 passed" | "Testler internet istemiyor, sahte veriyle çalışıyor." |
 
 Terminalden göstermek istersen README'deki `curl` komutunu kullan. `make smoke` hepsini tek seferde çağırıp sonuçları yazdırır.
 
@@ -188,7 +188,7 @@ Bir şey ters giderse: "Canlı demoda bu olur" de ve `reports/` altındaki hazı
 - Çapraz doğrulama (ofisler ayrı): medyan hata %13,2, yüzde 20 içinde %67, ortalama hata 2,26 milyon TL, R² 0,797.
 - Ayrılmış ofisler: %13,0 ve 2,02 milyon TL. Mahalle medyanı: %23,6 ve 3,19 milyon TL.
 - Fiyat aralığı: hedef %80, ölçülen %80,4.
-- 110 test geçti; ruff temiz. API gerçekten çağrıldı; README'deki cevap o çalıştırmadan.
+- 111 test geçti; ruff temiz. API gerçekten çağrıldı; README'deki cevap o çalıştırmadan.
 
 **Doğrulanmayanlar:**
 

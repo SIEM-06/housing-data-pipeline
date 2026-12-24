@@ -36,7 +36,7 @@ def verify_csv(path: Path, *, sha256: str, expected_rows: int) -> dict[str, obje
     actual = sha256_of(path)
     if actual != sha256:
         raise DataVerificationError(f"SHA-256 mismatch for {path}: got {actual}, want {sha256}")
-    with path.open(newline="", encoding="utf-8") as handle:
+    with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.reader(handle)
         header = tuple(next(reader))
         rows = sum(1 for _ in reader)
