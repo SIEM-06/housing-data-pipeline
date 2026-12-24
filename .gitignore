@@ -10,7 +10,7 @@ build/
 dist/
 
 # data, lake and model artefacts are reproducible, never committed
-data/
+/data/
 lake/
 models/
 mlruns/
