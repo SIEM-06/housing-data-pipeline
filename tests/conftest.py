@@ -1,8 +1,8 @@
 """Shared fixtures: a small synthetic source file and a throw-away project around it.
 
-No test touches the network or the real dataset. The synthetic sales follow the
-real file's schema and include the same kinds of dirt (resold houses, impossible
-room counts) so every cleaning rule has something to do.
+No test touches the network or the real dataset. The synthetic listings follow the real
+file's columns and include the same kinds of dirt (a 114-room flat, prices with a missing
+digit, one flat posted by two offices) so every cleaning rule has something to do.
 """
 
 from __future__ import annotations
@@ -15,78 +15,86 @@ import pytest
 import yaml
 
 from housing_pipeline.config import PipelineConfig, load_config
+from housing_pipeline.download import EXPECTED_COLUMNS
 from housing_pipeline.io import sha256_of
 from housing_pipeline.manifest import RunManifest
 
-ZIPCODES = {
-    "98001": (47.31, -122.27, 0.8),
-    "98004": (47.62, -122.20, 1.9),
-    "98052": (47.68, -122.12, 1.3),
-    "98103": (47.67, -122.34, 1.5),
-    "98118": (47.54, -122.27, 1.0),
-}
+#: district, neighbourhood, price per m² in lira. The last one has no border on the map.
+PLACES = [
+    ("Kadıköy", "Göztepe", 210_000),
+    ("Kadıköy", "Fenerbahçe", 300_000),
+    ("Beşiktaş", "Akat", 350_000),
+    ("Üsküdar", "Altunizade", 200_000),
+    ("Maltepe", "Zümrütevler", 90_000),
+    ("Esenyurt", "Fatih", 32_000),
+    ("Beylikdüzü", "Kavaklı", 45_000),
+    ("Kadıköy", "Uydurma", 150_000),
+]
 
 
-def make_raw_frame(n: int = 600, seed: int = 7) -> pd.DataFrame:
-    """Synthetic sales in the source schema, with a price that depends on the features."""
+def make_raw_frame(n: int = 700, offices: int = 70, seed: int = 7) -> pd.DataFrame:
+    """Synthetic listings in the source schema, priced from their features."""
     rng = np.random.default_rng(seed)
-    zips = rng.choice(list(ZIPCODES), size=n)
-    lat = np.array([ZIPCODES[z][0] for z in zips]) + rng.normal(0, 0.01, n)
-    long = np.array([ZIPCODES[z][1] for z in zips]) + rng.normal(0, 0.01, n)
-    level = np.array([ZIPCODES[z][2] for z in zips])
-    sqft_basement = rng.choice([0, 0, 300, 600], size=n)
-    sqft_above = rng.integers(700, 3200, size=n)
-    sqft_living = sqft_above + sqft_basement
-    grade = rng.integers(5, 12, size=n)
-    days = rng.integers(0, 390, size=n)
-    dates = pd.Timestamp("2014-05-02") + pd.to_timedelta(days, unit="D")
-    price = (
-        level * (120 * sqft_living + 25_000 * grade) * (1 + days / 3000) * rng.lognormal(0, 0.1, n)
-    )
+    where = rng.integers(0, len(PLACES), n)
+    level = np.array([p[2] for p in PLACES])[where]
+    office = rng.integers(0, offices, n)
+    net = rng.integers(45, 190, n).astype(float)
+    age = rng.integers(0, 45, n)
+    rooms = np.clip((net // 40).astype(int), 1, 5)
+    per_sqm = level * np.exp(-0.01 * age) * rng.lognormal(0, 0.08, n)
+    missing = rng.random(n) < 0.3
     frame = pd.DataFrame(
         {
-            "id": [str(1_000_000_000 + i) for i in range(n)],
-            "date": dates.strftime("%Y%m%dT000000"),
-            "price": np.round(price, -2),
-            "bedrooms": rng.integers(1, 6, size=n),
-            "bathrooms": rng.choice([1.0, 1.5, 2.0, 2.5, 3.0], size=n),
-            "sqft_living": sqft_living,
-            "sqft_lot": rng.integers(2_000, 12_000, size=n),
-            "floors": rng.choice([1.0, 1.5, 2.0], size=n),
-            "waterfront": (rng.random(n) < 0.02).astype("int64"),
-            "view": rng.choice([0, 0, 0, 1, 2], size=n),
-            "condition": rng.integers(2, 6, size=n),
-            "grade": grade,
-            "sqft_above": sqft_above,
-            "sqft_basement": sqft_basement,
-            "yr_built": rng.integers(1920, 2014, size=n),
-            "yr_renovated": rng.choice([0, 0, 0, 2005], size=n),
-            "zipcode": zips,
-            "lat": lat.round(4),
-            "long": long.round(4),
-            "sqft_living15": rng.integers(900, 3000, size=n),
-            "sqft_lot15": rng.integers(2_000, 10_000, size=n),
+            "listing_id": [f"{40000 + o}-{i + 1}" for i, o in enumerate(office)],
+            "price": (np.round(per_sqm * net, -4)).astype("int64"),
+            "district": [PLACES[w][0] for w in where],
+            "neighborhood": [PLACES[w][1] for w in where],
+            "rooms": rooms,
+            "halls": 1,
+            "total_rooms": rooms + 1,
+            "gross_sqm": np.round(net * 1.2),
+            "net_sqm": net,
+            "floor": np.where(missing, np.nan, rng.integers(1, 9, n)),
+            "floor_category": np.where(missing, "Garden Floor", None),
+            "total_floors": rng.integers(3, 12, n).astype(float),
+            "building_age": age,
+            "building_type": "Reinforced Concrete",
+            "building_condition": None,
+            "heating_type": rng.choice(["Combi Boiler", "Central", "Not Specified"], n),
+            "fuel_type": "Natural Gas",
+            "bathroom_count": rng.integers(1, 3, n).astype(float),
+            "furnished": rng.choice(["Unfurnished", "Furnished"], n, p=[0.9, 0.1]),
+            "usage_status": rng.choice(["Vacant", "Tenant-occupied"], n),
+            "is_in_complex": rng.integers(0, 2, n),
+            "complex_name": None,
+            "orientation": rng.choice(["South", "North, East", None], n),
+            "maintenance_fee": np.nan,
+            "credit_eligible": "Eligible",
+            "deed_status": rng.choice(["Condominium Title", "Shared Title"], n),
+            "exchange": "No",
+            "last_updated": "2026-03-10",
+            "scraped_at": "2026-03-14T20:38:29",
         }
     )
-    frame = frame.astype({"bedrooms": "int64", "grade": "int64", "condition": "int64"})
-    frame = frame.astype({"id": "str", "date": "str", "zipcode": "str"})
     # Known dirt, mirroring the real file:
-    frame.loc[0, "bedrooms"] = 0  # no bedrooms
-    frame.loc[1, "bedrooms"] = 33  # the famous typo
-    frame.loc[2, "bathrooms"] = 0.0  # no bathroom
-    resale = frame.loc[[3, 4]].copy()  # two houses sold a second time, later and dearer
-    resale["date"] = "20150520T000000"
-    resale["price"] = resale["price"] + 50_000
-    frame.loc[[3, 4], "date"] = "20140601T000000"
-    return pd.concat([frame, resale], ignore_index=True)
+    frame.loc[0, "rooms"] = 114
+    frame.loc[1, "net_sqm"] = 1.0
+    frame.loc[2, "total_floors"] = 450.0
+    frame.loc[3, "price"] = frame.loc[3, "price"] // 100  # digits missing
+    frame.loc[4, "price"] = frame.loc[4, "price"] * 100  # digits too many
+    frame.loc[5, "bathroom_count"] = 21.0  # set to unknown, not dropped
+    twin = frame.loc[[6]].assign(listing_id="99999-1", price=frame.loc[6, "price"] + 50_000)
+    frame = pd.concat([frame, twin], ignore_index=True)
+    frame["price_per_sqm"] = (frame["price"] / frame["net_sqm"]).round(2)
+    return frame.loc[:, list(EXPECTED_COLUMNS)]
 
 
 TEST_CONFIG = {
     "source": {
-        "url": "https://example.invalid/kc_house_data.csv",
+        "url": "https://example.invalid/listings.csv",
         "sha256": "",
         "expected_rows": 0,
-        "csv_path": "data/kc_house_data.csv",
+        "csv_path": "data/listings.csv",
     },
     "paths": {
         "lake_dir": "lake",
@@ -95,30 +103,31 @@ TEST_CONFIG = {
         "mlflow_dir": "mlruns",
     },
     "cleaning": {
-        "min_bedrooms": 1,
-        "max_bedrooms": 11,
-        "min_bathrooms": 0.5,
-        "resale_keep": "last",
-        "outlier_iqr_multiplier": 3.0,
+        "min_net_sqm": 20,
+        "max_net_sqm": 600,
+        "min_net_to_gross": 0.4,
+        "max_rooms": 12,
+        "max_total_floors": 70,
+        "max_building_age": 150,
+        "max_bathrooms": 10,
+        "price_typo_factor": 5,
     },
-    "analytics": {"bargain_ratio": 0.9, "min_zipcode_sales": 5},
+    "analytics": {"bargain_ratio": 0.8, "min_listings": 5},
     "modelling": {
         "seed": 42,
         "n_threads": 1,
         "test_fraction": 0.2,
         "validation_fraction": 0.2,
+        "cv_folds": 3,
         "comparables": 5,
         "interval_level": 0.8,
-        "backtest_warmup_months": 4,
-        "backtest_freeze": "2014-12-01",
         "bootstrap_samples": 50,
         "permutation_repeats": 1,
         "experiment_name": "test",
         "models": {
             "ridge": {"alpha": 1.0},
-            "hist_gradient_boosting": {"max_iter": 30, "learning_rate": 0.1},
             "lightgbm": {"n_estimators": 30, "learning_rate": 0.1, "num_leaves": 15},
-            "xgboost": {"n_estimators": 30, "learning_rate": 0.1, "max_depth": 4},
+            "xgboost": {"n_estimators": 40, "learning_rate": 0.1, "max_depth": 4},
         },
     },
 }
@@ -126,7 +135,7 @@ TEST_CONFIG = {
 
 def write_project(root: Path, raw: pd.DataFrame) -> PipelineConfig:
     """Create ``root/config/pipeline.yaml`` and ``root/data/*.csv`` and load the config."""
-    csv_path = root / "data" / "kc_house_data.csv"
+    csv_path = root / "data" / "listings.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     raw.to_csv(csv_path, index=False)
     config = yaml.safe_load(yaml.safe_dump(TEST_CONFIG))
@@ -139,8 +148,13 @@ def write_project(root: Path, raw: pd.DataFrame) -> PipelineConfig:
 
 
 @pytest.fixture(scope="session")
-def raw_frame() -> pd.DataFrame:
-    return make_raw_frame()
+def raw_frame(tmp_path_factory: pytest.TempPathFactory) -> pd.DataFrame:
+    """The synthetic listings as the ingest stage reads them from disk."""
+    from housing_pipeline.stages import read_source_csv
+
+    path = tmp_path_factory.mktemp("source") / "listings.csv"
+    make_raw_frame().to_csv(path, index=False)
+    return read_source_csv(path)
 
 
 @pytest.fixture
@@ -168,10 +182,3 @@ def built_project(tmp_path_factory: pytest.TempPathFactory, raw_frame: pd.DataFr
 def clean_frame(built_project) -> pd.DataFrame:
     config, _ = built_project
     return pd.read_parquet(config.clean_path)
-
-
-@pytest.fixture(scope="session")
-def features_frame(built_project) -> pd.DataFrame:
-    """The clean rows plus their comparable-sale features: what the models are fitted on."""
-    config, _ = built_project
-    return pd.read_parquet(config.features_path)

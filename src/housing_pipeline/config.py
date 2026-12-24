@@ -8,9 +8,8 @@ Nothing in the pipeline hard-codes a path or a threshold: every stage receives a
 from __future__ import annotations
 
 import os
-from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,16 +39,19 @@ class PathsConfig(_Strict):
 
 
 class CleaningConfig(_Strict):
-    min_bedrooms: int = Field(ge=0)
-    max_bedrooms: int = Field(gt=0)
-    min_bathrooms: float = Field(ge=0)
-    resale_keep: Literal["first", "last"] = "last"
-    outlier_iqr_multiplier: float = Field(gt=0)
+    min_net_sqm: float = Field(gt=0)
+    max_net_sqm: float = Field(gt=0)
+    min_net_to_gross: float = Field(ge=0, lt=1)
+    max_rooms: int = Field(gt=0)
+    max_total_floors: int = Field(gt=0)
+    max_building_age: int = Field(gt=0)
+    max_bathrooms: int = Field(gt=0)
+    price_typo_factor: float = Field(gt=1)
 
 
 class AnalyticsConfig(_Strict):
     bargain_ratio: float = Field(gt=0, lt=1)
-    min_zipcode_sales: int = Field(ge=1)
+    min_listings: int = Field(ge=1)
 
 
 class ModellingConfig(_Strict):
@@ -57,12 +59,11 @@ class ModellingConfig(_Strict):
     n_threads: int = Field(default=2, ge=1)
     test_fraction: float = Field(gt=0, lt=1)
     validation_fraction: float = Field(gt=0, lt=1)
+    cv_folds: int = Field(default=5, ge=2)
     bootstrap_samples: int = Field(ge=10)
     permutation_repeats: int = Field(ge=1)
     comparables: int = Field(default=10, ge=3)
     interval_level: float = Field(default=0.8, gt=0.5, lt=1)
-    backtest_warmup_months: int = Field(default=4, ge=1)
-    backtest_freeze: date = date(2014, 12, 1)
     experiment_name: str
     models: dict[str, dict[str, Any]]
 
@@ -91,15 +92,11 @@ class PipelineConfig(_Strict):
 
     @property
     def raw_path(self) -> Path:
-        return self.lake_dir / "raw" / "house_sales.parquet"
+        return self.lake_dir / "raw" / "listings.parquet"
 
     @property
     def clean_path(self) -> Path:
-        return self.lake_dir / "clean" / "house_sales.parquet"
-
-    @property
-    def features_path(self) -> Path:
-        return self.lake_dir / "features" / "house_sales.parquet"
+        return self.lake_dir / "clean" / "listings.parquet"
 
     @property
     def marts_dir(self) -> Path:

@@ -18,9 +18,12 @@ from housing_pipeline.logging_utils import get_logger
 log = get_logger("download")
 
 EXPECTED_COLUMNS: tuple[str, ...] = (
-    "id", "date", "price", "bedrooms", "bathrooms", "sqft_living", "sqft_lot", "floors",
-    "waterfront", "view", "condition", "grade", "sqft_above", "sqft_basement", "yr_built",
-    "yr_renovated", "zipcode", "lat", "long", "sqft_living15", "sqft_lot15",
+    "listing_id", "price", "price_per_sqm", "district", "neighborhood", "rooms", "halls",
+    "total_rooms", "gross_sqm", "net_sqm", "floor", "floor_category", "total_floors",
+    "building_age", "building_type", "building_condition", "heating_type", "fuel_type",
+    "bathroom_count", "furnished", "usage_status", "is_in_complex", "complex_name",
+    "orientation", "maintenance_fee", "credit_eligible", "deed_status", "exchange",
+    "last_updated", "scraped_at",
 )  # fmt: skip
 
 

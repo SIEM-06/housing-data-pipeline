@@ -19,10 +19,11 @@ def test_all_stages_produce_layers_reports_and_model(built_project) -> None:
     for path in (config.raw_path, config.clean_path, config.model_path):
         assert path.exists(), path
     assert sorted(p.stem for p in config.marts_dir.glob("*.parquet")) == [
+        "age_premium",
         "bargain_listings",
-        "grade_vs_price",
-        "monthly_seasonality",
-        "zipcode_price_per_sqm",
+        "district_price_per_sqm",
+        "layout_price",
+        "neighbourhood_price_per_sqm",
     ]
     for report in (
         "data_quality.md", "data_quality.json", "analytics.md", "model_report.md",
@@ -30,7 +31,7 @@ def test_all_stages_produce_layers_reports_and_model(built_project) -> None:
     ):  # fmt: skip
         assert (config.reports_dir / report).stat().st_size > 0, report
     assert len(list(config.figures_dir.glob("*.png"))) == 9
-    assert manifest.stages == ["ingest", "clean", "marts", "features", "train"]
+    assert manifest.stages == ["ingest", "clean", "marts", "train"]
     assert (config.mlflow_dir / "mlflow.db").exists()
 
 
@@ -44,10 +45,9 @@ def test_manifest_on_disk_matches_run(built_project) -> None:
         "ingest",
         "clean",
         "marts",
-        "features",
         "train",
     }
-    assert latest["outputs"]["clean.house_sales"]["rows"] == len(pd.read_parquet(config.clean_path))
+    assert latest["outputs"]["clean.listings"]["rows"] == len(pd.read_parquet(config.clean_path))
     assert all(s["seconds"] >= 0 for s in latest["steps"])
     assert latest["total_seconds"] > 0
 
@@ -55,40 +55,35 @@ def test_manifest_on_disk_matches_run(built_project) -> None:
 def test_quality_report_lists_drops_and_all_contracts(built_project) -> None:
     config, _ = built_project
     summary = json.loads((config.reports_dir / "data_quality.json").read_text())
-    assert summary["rows_dropped_total"] == 5
-    assert sum(summary["drop_reasons"].values()) == 5
+    assert summary["rows_dropped_total"] == 6
+    assert sum(summary["drop_reasons"].values()) == 6
     datasets = [v["dataset"] for v in summary["validations"]]
-    assert datasets[:2] == ["raw.house_sales", "clean.house_sales"]
-    assert len([d for d in datasets if d.startswith("marts.")]) == 4
+    assert datasets[:2] == ["raw.listings", "clean.listings"]
+    assert len([d for d in datasets if d.startswith("marts.")]) == 5
     assert all(v["passed"] for v in summary["validations"])
     text = (config.reports_dir / "data_quality.md").read_text()
-    assert "bedrooms > 11: 1" in text and "flagged, not dropped" in text
+    assert "more than 12 rooms: 1" in text and "What sellers leave out" in text
 
 
 def test_model_metrics_are_complete_and_sane(built_project) -> None:
     config, _ = built_project
     metrics = json.loads((config.reports_dir / "model_metrics.json").read_text())
-    assert set(metrics["splits"]) == {"time", "random"}
+    assert set(metrics["splits"]) == {"office", "random", "neighbourhood"}
     for split in metrics["splits"].values():
         models = split["models"]
-        assert {"mean_baseline", "ridge", "hist_gradient_boosting", "lightgbm", "xgboost"} <= set(
-            models
-        )
+        assert {"city_median", "neighbourhood_median", "comparables_only", "ridge", "lightgbm",
+                "xgboost", "xgboost_no_location", "xgboost_no_comps"} == set(models)  # fmt: skip
         for result in models.values():
             low, high = result["test_ci95"]["mae"]
             assert low <= result["test"]["mae"] <= high
-        # Price depends on the features by construction, so real models must beat the mean.
-        assert models["ridge"]["test"]["mae"] < models["mean_baseline"]["test"]["mae"]
-        best_boosted = min(
-            models[n]["test"]["mae"] for n in ("hist_gradient_boosting", "lightgbm", "xgboost")
-        )
-        assert best_boosted < models["mean_baseline"]["test"]["mae"]
+    models = metrics["splits"]["office"]["models"]
     champion = metrics["champion"]
-    time_models = metrics["splits"]["time"]["models"]
-    assert champion["name"] == min(time_models, key=lambda n: time_models[n]["validation"]["mae"])
-    assert len(champion["permutation_importance"]) == len(metrics["features"])
+    assert champion["name"] == min(models, key=lambda n: models[n]["validation"]["mae"])
+    # The price depends on the features by construction, so a learned model must win.
+    assert models["xgboost"]["test"]["mae"] < 0.6 * models["city_median"]["test"]["mae"]
+    assert "seller" not in {r["feature"] for r in champion["permutation_importance"]}
     assert 0.5 < champion["interval"]["test_coverage"] <= 1
-    assert set(metrics["backtest"]["policies"]) >= {"Retrained monthly", "Frozen"}
+    assert set(metrics["cross_validation"]["models"]) == {champion["name"], "neighbourhood_median"}
 
 
 def test_saved_model_bundle_round_trips(built_project) -> None:
@@ -119,7 +114,7 @@ def test_cli_run_and_show_config(project) -> None:
 
     shown = runner.invoke(app, ["show-config", "--config", config_path])
     assert shown.exit_code == 0
-    assert json.loads(shown.output)["cleaning"]["max_bedrooms"] == 11
+    assert json.loads(shown.output)["cleaning"]["max_rooms"] == 12
 
     assert runner.invoke(app, ["version"]).output.strip() == __version__
 

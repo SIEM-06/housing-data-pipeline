@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>King County house price estimator</title>
+<title>Istanbul flat price estimator</title>
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -40,6 +40,10 @@
     outline: 3px solid var(--deep); outline-offset: 1px; }
   details { grid-column: 1 / -1; }
   summary { cursor: pointer; color: var(--deep); font-weight: 600; padding: 6px 0; }
+  label.check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 42px; color: var(--ink); }
+  label.check input { width: 20px; min-height: 20px; margin: 0; }
+  label.two { grid-column: span 2; }
+  .here { margin: 0 0 14px; }
   details > div { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px 12px; padding-top: 8px; }
   .go { grid-column: 1 / -1; min-height: 48px; border: 0; border-radius: 4px; background: var(--deep);
         color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
@@ -67,38 +71,42 @@
 </head>
 <body>
 <div class="layout">
-  <section class="map" aria-label="Map of house sales">
+  <section class="map" aria-label="Map of Istanbul">
     <canvas id="map" tabindex="0" role="application"
-      aria-label="Map of recorded sales. Click to place the house, or use the arrow keys to move it."></canvas>
-    <p class="hint" id="hint">Loading recorded sales…</p>
+      aria-label="Asking price per square metre by neighbourhood. Click a neighbourhood to choose it, or use the two lists in the form."></canvas>
+    <p class="hint" id="hint">Loading neighbourhoods…</p>
     <div class="zoom"><button type="button" id="in" aria-label="Zoom in">+</button>
       <button type="button" id="out" aria-label="Zoom out">−</button></div>
-    <div class="legend">Sale price per m²<div class="ramp"></div>
-      <div class="ends"><span id="low"></span><span id="high"></span></div></div>
+    <div class="legend">Median asking price per net m²<div class="ramp"></div>
+      <div class="ends"><span id="low"></span><span id="high"></span></div>
+      <div class="ends">Pale: fewer than 5 listings</div>
+      <div class="ends">Borders © OpenStreetMap contributors</div></div>
   </section>
 
   <main class="side">
-    <h1>What would this house sell for?</h1>
-    <p class="lead">Click the map to place a house in King County, Washington, then describe it. Prices are at the 2015 level of the data.</p>
+    <h1>What would this flat be listed for?</h1>
+    <p class="lead">Click a neighbourhood of Istanbul, then describe the flat. The estimate is an asking price at the level of March 2026, not a sale price.</p>
     <form id="form">
-      <label>Living area, m² <input name="sqm_living" type="number" min="11" max="2000" value="180" required></label>
-      <label>Lot, m² <input name="sqm_lot" type="number" min="11" max="200000" value="520" required></label>
-      <label>Year built <input name="yr_built" type="number" min="1900" max="2015" value="1995" required></label>
-      <label>Bedrooms <input name="bedrooms" type="number" min="1" max="11" value="3" required></label>
-      <label>Bathrooms <input name="bathrooms" type="number" min="0.5" max="8" step="0.25" value="2.25" required></label>
-      <label>Building grade <input name="grade" type="number" min="1" max="13" value="8" required aria-describedby="grade-help"></label>
+      <label>District <select name="district" id="district" required></select></label>
+      <label class="two">Neighbourhood <select name="neighborhood" id="neighborhood" required></select></label>
+      <label>Net area, m² <input name="net_sqm" type="number" min="20" max="600" value="95" required></label>
+      <label>Gross area, m² <input name="gross_sqm" type="number" min="20" max="1000" value="115"></label>
+      <label>Layout <select name="layout"><option>1+0<option>1+1<option selected>2+1<option>3+1<option>3+2<option>4+1<option>4+2<option>5+1<option>5+2<option>6+2</select></label>
+      <label>Building age <input name="building_age" type="number" min="0" max="150" value="5" required></label>
+      <label>Floor <input name="floor" type="number" min="-3" max="70" value="3"></label>
+      <label>Floors in building <input name="total_floors" type="number" min="1" max="70" value="8"></label>
       <details>
-        <summary>More about the house</summary>
+        <summary>More about the flat</summary>
         <div>
-          <label>Floors <input name="floors" type="number" min="1" max="4" step="0.5" value="2" required></label>
-          <label>Basement, m² <input name="sqm_basement" type="number" min="0" max="1000" value="0" required></label>
-          <label>Renovated in <input name="yr_renovated" type="number" min="0" max="2015" value="0" required></label>
-          <label>Condition, 1 to 5 <input name="condition" type="number" min="1" max="5" value="3" required></label>
-          <label>View, 0 to 4 <input name="view" type="number" min="0" max="4" value="0" required></label>
-          <label>Waterfront <select name="waterfront"><option value="false">No</option><option value="true">Yes</option></select></label>
+          <label>Bathrooms <input name="bathrooms" type="number" min="1" max="10" value="1" required></label>
+          <label class="two">Heating <select name="heating"><option>Combi Boiler<option>Central (Metered)<option>Central<option>Underfloor Heating<option>Air Conditioning<option>Stove<option>No Heating</select></label>
+          <label class="two">Deed <select name="deed"><option>Condominium Title<option>Construction Easement<option>Land Title<option>Shared Title<option>No Title Deed</select></label>
+          <label>Now <select name="usage"><option value="Vacant">Vacant<option value="Tenant-occupied">Tenant<option value="Owner-occupied">Owner</select></label>
+          <label class="check"><input name="in_complex" type="checkbox"> In a complex</label>
+          <label class="check"><input name="furnished" type="checkbox"> Furnished</label>
+          <label class="check"><input name="credit_eligible" type="checkbox" checked> Mortgage ok</label>
         </div>
       </details>
-      <p class="note" id="grade-help" style="grid-column:1/-1;margin:-4px 0 0">Building grade is the county's 1 to 13 quality score; 7 is an average house.</p>
       <label class="wide">API key <input name="key" type="password" autocomplete="off" required
         placeholder="The X-API-Key this server was started with"></label>
       <button class="go" id="go">Estimate price</button>
@@ -106,14 +114,15 @@
 
     <div id="error" role="alert"></div>
     <section id="result" hidden aria-live="polite">
-      <h2>Estimated price</h2>
+      <h2 id="where"></h2>
       <div class="price" id="price"></div>
+      <p class="here" id="level"></p>
       <div class="range"><i id="mark"></i></div>
       <div class="bounds"><span id="lo"></span><span id="hi"></span></div>
       <p class="note" id="note"></p>
       <div id="warnings"></div>
-      <h2>Similar houses that sold before</h2>
-      <table><thead><tr><th></th><th>House</th><th>Sold</th><th class="n">Price</th></tr></thead><tbody id="comps"></tbody></table>
+      <h2>Similar flats on the market</h2>
+      <table><thead><tr><th></th><th>Flat</th><th class="n">Asking price</th></tr></thead><tbody id="comps"></tbody></table>
       <p class="note" id="version"></p>
     </section>
   </main>
@@ -122,82 +131,99 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const canvas = $("map"), ctx = canvas.getContext("2d"), form = $("form");
-const RAMP = [[185,207,198],[111,168,160],[43,122,134],[15,76,102],[10,37,64]];
-const usd = (v) => "$" + Math.round(v).toLocaleString("en-US");
-const KX = Math.cos(47.5 * Math.PI / 180);
-let sales = null, view = { long: -122.2, lat: 47.55, scale: 900 }, house = { lat: 47.68, long: -122.12, zipcode: "98052" };
-let comps = [], colours = [], limits = [0, 1];
+const RAMP = [[205,222,214],[111,168,160],[43,122,134],[15,76,102],[10,37,64]];
+const lira = (v) => Math.round(v).toLocaleString("en-US") + " TL";
+const million = (v) => (v / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "M TL";
+const KX = Math.cos(41 * Math.PI / 180), FEW = 5;
+let places = [], byName = {}, limits = [0, 1], chosen = null, hover = null, comps = [];
+let view = { long: 28.98, lat: 41.04, scale: 1500 };
 
-function colour(t) {
-  const p = Math.min(.9999, Math.max(0, t)) * (RAMP.length - 1), i = Math.floor(p), f = p - i;
+function colour(p) {
+  if (p.listings < FEW) return "#f4f6f5";
+  const t = (Math.log(p.median_per_sqm) - limits[0]) / (limits[1] - limits[0]);
+  const at = Math.min(.9999, Math.max(0, t)) * (RAMP.length - 1), i = Math.floor(at), f = at - i;
   return "rgb(" + RAMP[i].map((c, k) => Math.round(c + f * (RAMP[i + 1][k] - c))) + ")";
 }
 const toXY = (lat, long) => [canvas.clientWidth / 2 + (long - view.long) * KX * view.scale,
                              canvas.clientHeight / 2 - (lat - view.lat) * view.scale];
 const toGeo = (x, y) => ({ long: view.long + (x - canvas.clientWidth / 2) / KX / view.scale,
                            lat: view.lat - (y - canvas.clientHeight / 2) / view.scale });
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); } }
 
-function draw() {
+function paint() {
   const r = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== Math.round(w * r) || canvas.height !== Math.round(h * r)) {
     canvas.width = Math.round(w * r); canvas.height = Math.round(h * r);
   }
   ctx.setTransform(r, 0, 0, r, 0, 0); ctx.clearRect(0, 0, w, h);
-  if (sales) {
-    const size = Math.max(1.7, Math.min(7, view.scale / 620));
-    for (let i = 0; i < sales.lat.length; i++) {
-      const [x, y] = toXY(sales.lat[i], sales.long[i]);
-      if (x < -8 || y < -8 || x > w + 8 || y > h + 8) continue;
-      ctx.fillStyle = colours[i]; ctx.fillRect(x - size / 2, y - size / 2, size, size);
-    }
-  }
-  const [hx, hy] = toXY(house.lat, house.long);
-  ctx.strokeStyle = "#10201f"; ctx.lineWidth = 1.2;
-  for (const c of comps) { const [x, y] = toXY(c.lat, c.long); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(x, y); ctx.stroke(); }
+  // The outlines are kept in degrees; the canvas transform moves and scales them.
+  const s = view.scale, T = [r * KX * s, 0, 0, -r * s, r * (w / 2 - view.long * KX * s), r * (h / 2 + view.lat * s)];
+  ctx.save(); ctx.setTransform(...T); ctx.lineJoin = "round";
+  for (const p of places) if (p.path) { ctx.fillStyle = p.colour; ctx.fill(p.path, "evenodd"); }
+  ctx.strokeStyle = "rgb(255 255 255 / .75)"; ctx.lineWidth = Math.min(1.2, s / 5000) / s;
+  for (const p of places) if (p.path) ctx.stroke(p.path);
+  for (const [p, width, ink] of [[hover, 1.5, "#10201f"], [chosen, 3, "#d9411e"]])
+    if (p?.path) { ctx.strokeStyle = ink; ctx.lineWidth = width / s; ctx.stroke(p.path); }
+  ctx.restore();
+  // Several comparables can share a neighbourhood centre: fan their numbers out.
+  const seen = {};
   comps.forEach((c, i) => {
-    const [x, y] = toXY(c.lat, c.long);
-    ctx.fillStyle = "#10201f"; ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill();
+    const key = c.lat + "," + c.long, k = seen[key] = (seen[key] ?? -1) + 1;
+    const [x0, y] = toXY(c.lat, c.long), x = x0 + k * 21;
+    ctx.fillStyle = "#10201f"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "700 12px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + .5);
   });
-  ctx.fillStyle = "#d9411e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.moveTo(hx, hy); ctx.bezierCurveTo(hx - 4, hy - 10, hx - 13, hy - 14, hx - 13, hy - 24);
-  ctx.arc(hx, hy - 24, 13, Math.PI, 0); ctx.bezierCurveTo(hx + 13, hy - 14, hx + 4, hy - 10, hx, hy); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(hx, hy - 24, 4.5, 0, 7); ctx.fill();
 }
 
-// A house takes the zipcode of the nearest recorded sale.
-function place(lat, long) {
-  house.lat = Math.min(47.9, Math.max(47.1, lat)); house.long = Math.min(-121.2, Math.max(-122.6, long));
-  let best = Infinity, at = 0;
-  for (let i = 0; i < sales.lat.length; i++) {
-    const d = (sales.lat[i] - house.lat) ** 2 + ((sales.long[i] - house.long) * KX) ** 2;
-    if (d < best) { best = d; at = i; }
-  }
-  house.zipcode = sales.zipcodes[sales.zip[at]];
-  const km = Math.sqrt(best) * 111;
-  $("hint").textContent = "House placed in zipcode " + house.zipcode + (km > 2 ? ", " + km.toFixed(0) + " km from the nearest recorded sale." : ".");
-  comps = []; draw();
+function describe(p) {
+  const level = p.listings >= FEW ? Math.round(p.median_per_sqm).toLocaleString("en-US") + " TL per m², " : "";
+  return `${p.neighborhood}, ${p.district}: ${level}${p.listings} listing${p.listings === 1 ? "" : "s"}`;
 }
+function fill(select, names, value) {
+  select.replaceChildren(...names.map((n) => new Option(n, n, false, n === value)));
+}
+function choose(p) {
+  chosen = p; comps = [];
+  $("district").value = p.district;
+  fill($("neighborhood"), Object.keys(byName[p.district]), p.neighborhood);
+  $("hint").textContent = describe(p); draw();
+}
+function at(x, y) {
+  const g = toGeo(x, y);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const p = places.find((p) => p.path && g.long >= p.box[0] && g.long <= p.box[2] && g.lat >= p.box[1] && g.lat <= p.box[3]
+    && ctx.isPointInPath(p.path, g.long, g.lat, "evenodd"));
+  ctx.restore(); return p;
+}
+$("district").onchange = () => choose(Object.values(byName[$("district").value])[0]);
+$("neighborhood").onchange = () => choose(byName[$("district").value][$("neighborhood").value]);
+
 function zoom(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
-  const before = toGeo(x, y); view.scale = Math.min(60000, Math.max(350, view.scale * factor));
+  const before = toGeo(x, y); view.scale = Math.min(40000, Math.max(350, view.scale * factor));
   const after = toGeo(x, y); view.lat += before.lat - after.lat; view.long += before.long - after.long; draw();
 }
 let drag = null;
 canvas.addEventListener("pointerdown", (e) => { drag = { x: e.offsetX, y: e.offsetY, lat: view.lat, long: view.long, moved: false }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener("pointermove", (e) => {
-  if (!drag) return;
+  if (!drag) {
+    const p = at(e.offsetX, e.offsetY);
+    if (p !== hover) { hover = p; const shown = p ?? chosen; if (shown) $("hint").textContent = describe(shown); draw(); }
+    return;
+  }
   const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
   if (Math.hypot(dx, dy) > 4) drag.moved = true;
   if (drag.moved) { view.long = drag.long - dx / KX / view.scale; view.lat = drag.lat + dy / view.scale; draw(); }
 });
 canvas.addEventListener("pointerup", (e) => {
-  if (drag && !drag.moved && sales) { const g = toGeo(e.offsetX, e.offsetY); place(g.lat, g.long); }
+  if (drag && !drag.moved) { const p = at(e.offsetX, e.offsetY); if (p) choose(p); }
   drag = null;
 });
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY / 400), e.offsetX, e.offsetY); }, { passive: false });
 canvas.addEventListener("keydown", (e) => {
-  const step = 12 / view.scale, move = { ArrowUp: [step, 0], ArrowDown: [-step, 0], ArrowLeft: [0, -step], ArrowRight: [0, step] }[e.key];
-  if (move && sales) { e.preventDefault(); place(house.lat + move[0], house.long + move[1]); }
+  const step = 60 / view.scale, move = { ArrowUp: [step, 0], ArrowDown: [-step, 0], ArrowLeft: [0, -step], ArrowRight: [0, step] }[e.key];
+  if (move) { e.preventDefault(); view.lat += move[0]; view.long += move[1]; draw(); }
   if (e.key === "+") zoom(1.5); if (e.key === "-") zoom(1 / 1.5);
 });
 $("in").onclick = () => zoom(1.6); $("out").onclick = () => zoom(1 / 1.6);
@@ -205,8 +231,11 @@ new ResizeObserver(draw).observe(canvas);
 
 function cell(row, text, cls) { const td = row.insertCell(); td.textContent = text; if (cls) td.className = cls; return td; }
 function show(r) {
-  $("price").textContent = usd(r.predicted_price);
-  $("lo").textContent = usd(r.price_range_low); $("hi").textContent = usd(r.price_range_high);
+  $("where").textContent = r.place;
+  $("price").textContent = million(r.predicted_price);
+  const usual = r.neighbourhood_median_per_sqm;
+  $("level").textContent = `${lira(r.price_per_sqm)} per net m²` + (usual ? `; the neighbourhood's median is ${lira(usual)}.` : ".");
+  $("lo").textContent = million(r.price_range_low); $("hi").textContent = million(r.price_range_high);
   $("mark").style.left = 100 * (r.predicted_price - r.price_range_low) / (r.price_range_high - r.price_range_low) + "%";
   $("note").textContent = "Price range: " + r.range_note + ".";
   $("warnings").replaceChildren(...r.warnings.map((w) => { const p = document.createElement("p"); p.className = "warn"; p.textContent = w; return p; }));
@@ -214,29 +243,30 @@ function show(r) {
   comps.forEach((c, i) => {
     const row = $("comps").insertRow(), tag = document.createElement("span");
     tag.className = "tag"; tag.textContent = i + 1; row.insertCell().append(tag);
-    cell(row, `${Math.round(c.sqm_living)} m², grade ${c.grade}, built ${c.yr_built}, ${c.distance_km.toFixed(1)} km away`);
-    cell(row, new Date(c.sale_date + "T00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }));
-    const price = cell(row, usd(c.price), "n"), per = document.createElement("div");
-    per.className = "note"; per.style.margin = 0; per.textContent = usd(c.price_per_sqm) + "/m²"; price.append(per);
+    cell(row, `${c.neighborhood}, ${c.district}: ${c.layout}, ${Math.round(c.net_sqm)} m², ` + (c.building_age ? `${c.building_age} years` : "new building"));
+    const price = cell(row, million(c.price), "n"), per = document.createElement("div");
+    per.className = "note"; per.style.margin = 0; per.style.whiteSpace = "nowrap"; per.textContent = lira(c.price_per_sqm) + "/m²"; price.append(per);
   });
   $("version").textContent = "Model " + r.model_version;
   $("result").hidden = false;
-  if (comps.length) {
-    const lats = [house.lat, ...comps.map((c) => c.lat)], longs = [house.long, ...comps.map((c) => c.long)];
-    const span = (a) => Math.max(...a) - Math.min(...a), mid = (a) => (Math.max(...a) + Math.min(...a)) / 2;
-    view = { lat: mid(lats), long: mid(longs),
-             scale: Math.min(25000, .62 * Math.min(canvas.clientWidth / KX / (span(longs) + .004), canvas.clientHeight / (span(lats) + .004))) };
+  if (chosen?.box) {
+    const b = [...chosen.box];
+    for (const c of comps) { b[0] = Math.min(b[0], c.long); b[1] = Math.min(b[1], c.lat); b[2] = Math.max(b[2], c.long); b[3] = Math.max(b[3], c.lat); }
+    view = { long: (b[0] + b[2]) / 2, lat: (b[1] + b[3]) / 2,
+             scale: Math.min(9000, .5 * Math.min(canvas.clientWidth / KX / (b[2] - b[0]), canvas.clientHeight / (b[3] - b[1]))) };
   }
   draw();
 }
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const data = Object.fromEntries(new FormData(form)), key = data.key; delete data.key;
-  const body = { zipcode: house.zipcode, lat: +house.lat.toFixed(5), long: +house.long.toFixed(5) };
-  for (const [k, v] of Object.entries(data)) body[k] = k === "waterfront" ? v === "true" : Number(v);
+  const f = form.elements, [rooms, halls] = f.layout.value.split("+").map(Number);
+  const body = { rooms, halls };
+  for (const k of ["district", "neighborhood", "heating", "deed", "usage"]) body[k] = f[k].value;
+  for (const k of ["net_sqm", "gross_sqm", "building_age", "floor", "total_floors", "bathrooms"]) if (f[k].value !== "") body[k] = Number(f[k].value);
+  for (const k of ["in_complex", "furnished", "credit_eligible"]) body[k] = f[k].checked;
   $("go").disabled = true; $("error").replaceChildren();
   try {
-    const res = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": key }, body: JSON.stringify(body) });
+    const res = await fetch("/predict", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": f.key.value }, body: JSON.stringify(body) });
     const out = await res.json();
     if (!res.ok) throw new Error(Array.isArray(out.detail) ? out.detail.map((d) => d.msg).join("; ") : out.detail);
     show(out); $("result").scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -244,16 +274,31 @@ form.addEventListener("submit", async (e) => {
     const p = document.createElement("p"); p.className = "warn"; p.textContent = "No estimate: " + err.message + "."; $("error").append(p);
   } finally { $("go").disabled = false; }
 });
-fetch("/sales").then((r) => { if (!r.ok) throw 0; return r.json(); }).then((s) => {
-  sales = s;
-  view = { long: -122.11, lat: 47.47, scale: Math.min(canvas.clientHeight / .74, canvas.clientWidth / KX / .92) };
-  const logs = s.price_per_sqm.map(Math.log), sorted = [...logs].sort((a, b) => a - b);
-  limits = [sorted[Math.floor(.03 * sorted.length)], sorted[Math.floor(.97 * sorted.length)]];
-  colours = logs.map((v) => colour((v - limits[0]) / (limits[1] - limits[0])));
-  $("low").textContent = usd(Math.exp(limits[0])); $("high").textContent = usd(Math.exp(limits[1])) + " or more";
-  $("hint").textContent = s.lat.length.toLocaleString("en-US") + " recorded sales. Click anywhere to place the house; drag to move the map.";
-  draw();
-}).catch(() => { $("hint").textContent = "No model is loaded, so there are no sales to show. Run the pipeline first."; });
+fetch("/neighbourhoods").then((r) => { if (!r.ok) throw 0; return r.json(); }).then((g) => {
+  places = g.features.map(({ properties, geometry }) => {
+    const path = new Path2D(), box = [180, 90, -180, -90];
+    for (const polygon of geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates)
+      for (const ring of polygon) {
+        ring.forEach(([x, y], i) => {
+          i ? path.lineTo(x, y) : path.moveTo(x, y);
+          box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+        });
+        path.closePath();
+      }
+    return { ...properties, path, box };
+  }).concat(g.without_border);
+  const tr = (a, b) => a.localeCompare(b, "tr");
+  for (const p of [...places].sort((a, b) => tr(a.district, b.district) || tr(a.neighborhood, b.neighborhood))) (byName[p.district] ??= {})[p.neighborhood] = p;
+  const logs = places.filter((p) => p.listings >= FEW).map((p) => Math.log(p.median_per_sqm)).sort((a, b) => a - b);
+  limits = [logs[Math.floor(.03 * logs.length)], logs[Math.floor(.97 * logs.length)]];
+  for (const p of places) p.colour = colour(p);
+  $("low").textContent = Math.round(Math.exp(limits[0]) / 1000) + "k TL"; $("high").textContent = Math.round(Math.exp(limits[1]) / 1000) + "k TL or more";
+  view.scale = Math.min(canvas.clientHeight / .42, canvas.clientWidth / KX / .85);
+  fill($("district"), Object.keys(byName));
+  choose(byName["Kadıköy"]?.["Göztepe"] ?? places[0]);
+  const total = places.reduce((n, p) => n + p.listings, 0).toLocaleString("en-US");
+  $("hint").textContent = total + " listings, March 2026. Click a neighbourhood; drag to move the map.";
+}).catch(() => { $("hint").textContent = "No model is loaded, so there is no map to show. Run the pipeline first."; });
 </script>
 </body>
 </html>

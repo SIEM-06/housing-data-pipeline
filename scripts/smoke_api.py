@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOUSE = json.loads((ROOT / "config" / "example_house.json").read_text())
+FLAT = json.loads((ROOT / "config" / "example_flat.json").read_text(encoding="utf-8"))
 
 
 def call(url: str, *, body: dict | None = None, key: str | None = None) -> tuple[int, str]:
@@ -59,15 +59,15 @@ def main() -> int:
                 time.sleep(0.5)
         checks = [
             ("GET /health", call(f"{base}/health"), 200),
-            ("POST /predict (valid key)", call(f"{base}/predict", body=HOUSE, key=key), 200),
-            ("POST /predict (no key)", call(f"{base}/predict", body=HOUSE), 401),
-            ("POST /predict (wrong key)", call(f"{base}/predict", body=HOUSE, key="nope"), 401),
+            ("POST /predict (valid key)", call(f"{base}/predict", body=FLAT, key=key), 200),
+            ("POST /predict (no key)", call(f"{base}/predict", body=FLAT), 401),
+            ("POST /predict (wrong key)", call(f"{base}/predict", body=FLAT, key="nope"), 401),
             (
-                "POST /predict (33 bedrooms)",
-                call(f"{base}/predict", body=HOUSE | {"bedrooms": 33}, key=key),
+                "POST /predict (114 rooms)",
+                call(f"{base}/predict", body=FLAT | {"rooms": 114}, key=key),
                 422,
             ),
-            ("GET /sales", call(f"{base}/sales"), 200),
+            ("GET /neighbourhoods", call(f"{base}/neighbourhoods"), 200),
             ("GET /", call(f"{base}/"), 200),
         ]
         failed = 0
@@ -79,12 +79,14 @@ def main() -> int:
         if not failed:
             report = {
                 "generated_by": "python scripts/smoke_api.py",
-                "request": HOUSE,
+                "request": FLAT,
                 "response": json.loads(checks[1][1][1]),
                 "status_codes": {name: status for name, (status, _), _ in checks},
             }
             out = ROOT / "reports" / "api_example.json"
-            out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            out.write_text(
+                json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
             print(f"wrote {out.relative_to(ROOT)}")
         return 1 if failed else 0
     finally:

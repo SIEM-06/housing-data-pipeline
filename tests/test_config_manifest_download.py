@@ -21,9 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def test_repo_config_loads_and_resolves_paths() -> None:
     config = load_config(REPO_ROOT / "config" / "pipeline.yaml")
     assert config.root == REPO_ROOT
-    assert config.raw_path == REPO_ROOT / "lake" / "raw" / "house_sales.parquet"
+    assert config.raw_path == REPO_ROOT / "lake" / "raw" / "listings.parquet"
     assert config.clean_path.parent.name == "clean"
-    assert config.source.expected_rows == 21613
+    assert config.source.expected_rows == 24767
     assert config.source.url.startswith("https://raw.githubusercontent.com/")
     assert len(config.source.sha256) == 64
 
@@ -31,7 +31,7 @@ def test_repo_config_loads_and_resolves_paths() -> None:
 def test_config_rejects_unknown_keys(project: PipelineConfig) -> None:
     path = project.root / "config" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
-    raw["cleaning"]["max_bedroms"] = 9  # typo on purpose
+    raw["cleaning"]["max_roms"] = 9  # typo on purpose
     path.write_text(yaml.safe_dump(raw))
     with pytest.raises(ValidationError):
         load_config(path)
@@ -76,7 +76,7 @@ def test_manifest_records_step_even_when_it_fails() -> None:
 
 def test_verify_csv_accepts_matching_file(project: PipelineConfig, raw_frame: pd.DataFrame) -> None:
     info = verify_csv(project.csv_path, sha256=project.source.sha256, expected_rows=len(raw_frame))
-    assert info["rows"] == len(raw_frame) and info["columns"] == 21
+    assert info["rows"] == len(raw_frame) and info["columns"] == 30
 
 
 def test_verify_csv_rejects_wrong_checksum_rows_and_columns(

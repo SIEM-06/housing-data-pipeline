@@ -73,8 +73,8 @@ def save(fig: Figure, path: Path) -> Path:
     return path
 
 
-def dollars(value: float, _pos: object = None) -> str:
-    """Axis formatter: 450000 -> $450k, 1200000 -> $1.2M."""
+def lira(value: float, _pos: object = None) -> str:
+    """Axis formatter: 450000 -> 450k TL, 1200000 -> 1.2M TL."""
     if abs(value) >= 1_000_000:
-        return f"${value / 1_000_000:.1f}M"
-    return f"${value / 1_000:.0f}k"
+        return f"{value / 1_000_000:.3g}M TL"
+    return f"{value / 1_000:.0f}k TL"

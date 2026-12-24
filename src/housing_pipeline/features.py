@@ -1,138 +1,184 @@
 """Feature definitions and model factories.
 
-The prediction is defined precisely: *the sale price of a house on the day it
-sells, from facts known before the sale* (size, rooms, quality scores, age,
-location). ``price_per_sqm`` and ``is_price_outlier`` are derived from the price
-and must never be features.
+The prediction is defined precisely: *the price a seller would ask for a flat in March
+2026, from what the listing says about it* (size, rooms, floor, age, heating, place).
+Every model works on the logarithm of the price per net m² and multiplies the area back
+in, so "twice as large" never has to be learned.
 
 Neighbourhood signal comes in three leakage-safe ways:
 
-* ``lat`` / ``long`` are plain attributes of the house.
-* ``zipcode`` is target-encoded *inside* the scikit-learn pipeline, so the
-  encoding is fitted on training rows only (and cross-fitted within them); test
-  rows never contribute to their own feature.
-* ``comp_*`` summarise the most similar houses sold nearby *before* this one
+* ``lat`` / ``long`` are the centre of the neighbourhood, not derived from any price.
+* district and neighbourhood are target-encoded *inside* the scikit-learn pipeline, so
+  the encoding is fitted on training rows only (and cross-fitted within them).
+* ``comp_*`` summarise the most similar listings in the training rows
   (see :mod:`housing_pipeline.comps`).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, RegressorMixin
-from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
+from sklearn.base import BaseEstimator, RegressorMixin, clone
+from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyRegressor
-from sklearn.ensemble import HistGradientBoostingRegressor, VotingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler, TargetEncoder
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import (
+    FunctionTransformer,
+    OneHotEncoder,
+    StandardScaler,
+    TargetEncoder,
+)
 
-from housing_pipeline.comps import COMP_FEATURES
+from housing_pipeline.comps import COMP_INPUTS, ComparableListings
 
 TARGET = "price"
+AREA = "net_sqm"
 
-AREA_FEATURES = ["sqm_living", "sqm_lot", "sqm_above", "sqm_basement", "sqm_living15", "sqm_lot15"]
-HOUSE_FEATURES = [
-    "bedrooms", "bathrooms", "floors", "waterfront", "view", "condition", "grade",
-    "yr_built", "was_renovated", "house_age",
+AREA_FEATURES = ["net_sqm", "gross_sqm"]
+FLAT_FEATURES = [
+    "rooms", "halls", "bathrooms", "floor", "total_floors", "building_age", "in_complex",
+    "facades", "faces_south",
 ]  # fmt: skip
+CATEGORIES = ["heating", "furnished", "usage", "credit", "deed"]
+PLACES = ["district", "place"]
 LOCATION_FEATURES = ["lat", "long"]
-ZIPCODE = "zipcode"
 
+#: What a model may look at. ``seller`` only serves to leave a flat's own office out of
+#: its comparables while fitting; it is never an input of the price itself.
 FEATURE_COLUMNS: list[str] = [
-    *AREA_FEATURES, *HOUSE_FEATURES, *LOCATION_FEATURES, *COMP_FEATURES, ZIPCODE,
+    *AREA_FEATURES, *FLAT_FEATURES, *CATEGORIES, *LOCATION_FEATURES, "district", "neighborhood",
+    "seller",
 ]  # fmt: skip
-NO_LOCATION_COLUMNS: list[str] = [*AREA_FEATURES, *HOUSE_FEATURES]
 
 #: Columns derived from the target; guarded against in tests.
-LEAKY_COLUMNS = frozenset({"price", "price_per_sqm", "is_price_outlier"})
+LEAKY_COLUMNS = frozenset({"price", "price_per_sqm"})
 
 MODEL_LABELS: dict[str, str] = {
-    "mean_baseline": "Mean baseline",
-    "zipcode_median_baseline": "Zipcode median baseline",
+    "city_median": "City median per m²",
+    "neighbourhood_median": "Neighbourhood median per m²",
+    "comparables_only": "Average of 10 comparables",
     "ridge": "Ridge regression",
-    "hist_gradient_boosting": "HistGradientBoosting",
-    "hist_gradient_boosting_no_location": "HistGradientBoosting, no location (ablation)",
     "lightgbm": "LightGBM",
     "xgboost": "XGBoost",
-    "blend_no_comps": "LightGBM + XGBoost, no comparable sales (ablation)",
-    "blend": "LightGBM + XGBoost",
+    "xgboost_no_location": "XGBoost, no location (ablation)",
+    "xgboost_no_comps": "XGBoost, no comparables (ablation)",
 }
 
 
-class GroupMedianRegressor(RegressorMixin, BaseEstimator):
-    """Predict the training median of the target within a group (here: zipcode).
+class PerSquareMetre(RegressorMixin, BaseEstimator):
+    """Fit ``regressor`` on log(price / net m²); predict a price in lira."""
 
-    The "what would a person with a spreadsheet do" baseline. Unseen groups fall
-    back to the global training median.
-    """
+    def __init__(self, regressor: Any) -> None:
+        self.regressor = regressor
 
-    def __init__(self, group_column: str = ZIPCODE) -> None:
-        self.group_column = group_column
-
-    def fit(self, X: pd.DataFrame, y: Any) -> GroupMedianRegressor:
-        target = pd.Series(np.asarray(y, dtype=float), index=X.index)
-        self.global_median_ = float(target.median())
-        self.group_medians_ = target.groupby(X[self.group_column]).median().to_dict()
+    def fit(self, X: pd.DataFrame, y: Any) -> Self:
+        self.regressor_ = clone(self.regressor)
+        self.regressor_.fit(X, np.log(np.asarray(y, dtype=float) / X[AREA].to_numpy(float)))
         self.n_features_in_ = X.shape[1]
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
-        mapped = X[self.group_column].map(self.group_medians_)
-        return mapped.fillna(self.global_median_).to_numpy(dtype=float)
+        return np.exp(self.regressor_.predict(X)) * X[AREA].to_numpy(float)
 
 
-def _zipcode_encoder(seed: int) -> TargetEncoder:
-    """Smoothed mean of the (log) target per zipcode, cross-fitted on the training rows."""
+class GroupMedianRegressor(RegressorMixin, BaseEstimator):
+    """Median of the target per neighbourhood, falling back to district, then city.
+
+    The "what would a person with a spreadsheet do" baseline.
+    """
+
+    def __init__(self, min_rows: int = 5) -> None:
+        self.min_rows = min_rows
+
+    def fit(self, X: pd.DataFrame, y: Any) -> Self:
+        target = pd.Series(np.asarray(y, dtype=float), index=X.index)
+        self.city_ = float(target.median())
+        self.district_ = target.groupby(X["district"]).median().to_dict()
+        groups = target.groupby(place_key(X))
+        self.place_ = groups.median()[groups.size() >= self.min_rows].to_dict()
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        out = place_key(X).map(self.place_).astype(float)
+        return out.fillna(X["district"].map(self.district_)).fillna(self.city_).to_numpy(float)
+
+
+class ComparablesRegressor(RegressorMixin, BaseEstimator):
+    """The price level of the most similar listings, nothing else."""
+
+    def __init__(self, k: int = 10) -> None:
+        self.k = k
+
+    def fit(self, X: pd.DataFrame, y: Any) -> Self:
+        self.comps_ = ComparableListings(self.k).fit(X, y)
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return self.comps_.transform(X).iloc[:, 0].to_numpy(float)
+
+
+def place_key(X: pd.DataFrame) -> pd.Series:
+    """District and neighbourhood together: 14 districts have a 'Cumhuriyet'."""
+    return X["district"].astype("str") + " / " + X["neighborhood"].astype("str")
+
+
+def _with_place(X: pd.DataFrame) -> pd.DataFrame:
+    return X.assign(place=place_key(X))
+
+
+def _place_encoder(seed: int) -> TargetEncoder:
+    """Smoothed mean of the target per place, cross-fitted on the training rows."""
     folds = KFold(n_splits=5, shuffle=True, random_state=seed)
     return TargetEncoder(target_type="continuous", smooth="auto", cv=folds)
 
 
-def _tree_preprocessor(
-    seed: int, *, with_location: bool = True, with_comps: bool = True
-) -> ColumnTransformer:
-    numeric = [*AREA_FEATURES, *HOUSE_FEATURES]
+def _categories() -> OneHotEncoder:
+    return OneHotEncoder(
+        min_frequency=50, handle_unknown="infrequent_if_exist", sparse_output=False
+    )
+
+
+def _tree_steps(seed: int, k: int, *, with_location: bool = True, with_comps: bool = True) -> Any:
+    numeric = [*AREA_FEATURES, *FLAT_FEATURES]
     if with_location:
         numeric += LOCATION_FEATURES
-        numeric += COMP_FEATURES if with_comps else []
-    steps: list[tuple[str, Any, list[str]]] = [("num", "passthrough", numeric)]
+    steps: list[tuple[str, Any, list[str]]] = [
+        ("num", "passthrough", numeric),
+        ("cat", _categories(), CATEGORIES),
+    ]
     if with_location:
-        steps.append(("zip", _zipcode_encoder(seed), [ZIPCODE]))
-    transformer = ColumnTransformer(steps, remainder="drop", verbose_feature_names_out=False)
-    return transformer.set_output(transform="pandas")
+        steps.append(("place", _place_encoder(seed), PLACES))
+        if with_comps:
+            steps.append(("comps", ComparableListings(k), COMP_INPUTS))
+    return _finish(steps)
 
 
-def _linear_preprocessor(seed: int) -> ColumnTransformer:
-    log_area = Pipeline(
+def _linear_steps(seed: int, k: int) -> Any:
+    def scaled(*first: Any) -> Pipeline:
+        return make_pipeline(*first, SimpleImputer(strategy="median"), StandardScaler())
+
+    log = FunctionTransformer(np.log, feature_names_out="one-to-one")
+    return _finish(
         [
-            ("impute", SimpleImputer(strategy="median")),
-            ("log", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
-            ("scale", StandardScaler()),
+            ("area", scaled(log), AREA_FEATURES),
+            ("num", scaled(), [*FLAT_FEATURES, *LOCATION_FEATURES]),
+            ("cat", _categories(), CATEGORIES),
+            ("place", make_pipeline(_place_encoder(seed), StandardScaler()), PLACES),
+            ("comps", scaled(ComparableListings(k)), COMP_INPUTS),
         ]
     )
-    transformer = ColumnTransformer(
-        [
-            ("area", log_area, [*AREA_FEATURES, *COMP_FEATURES]),
-            ("num", StandardScaler(), [*HOUSE_FEATURES, *LOCATION_FEATURES]),
-            (
-                "zip",
-                Pipeline([("te", _zipcode_encoder(seed)), ("scale", StandardScaler())]),
-                [ZIPCODE],
-            ),
-        ],
-        remainder="drop",
-        verbose_feature_names_out=False,
-    )
+
+
+def _finish(steps: list[tuple[str, Any, list[str]]]) -> ColumnTransformer:
+    transformer = ColumnTransformer(steps, remainder="drop", verbose_feature_names_out=False)
     return transformer.set_output(transform="pandas")
-
-
-def _log_target(regressor: Any) -> TransformedTargetRegressor:
-    """Fit on log(price), predict in dollars."""
-    return TransformedTargetRegressor(regressor=regressor, func=np.log, inverse_func=np.exp)
 
 
 def _boosted(name: str, params: dict[str, dict[str, Any]], seed: int, n_threads: int) -> Any:
@@ -151,49 +197,43 @@ def _boosted(name: str, params: dict[str, dict[str, Any]], seed: int, n_threads:
 
 
 def available_models(model_params: dict[str, dict[str, Any]]) -> list[str]:
-    """Model names in evaluation order; boosted libraries only if configured."""
-    names = ["mean_baseline", "zipcode_median_baseline"]
-    if "ridge" in model_params:
-        names.append("ridge")
-    if "hist_gradient_boosting" in model_params:
-        names += ["hist_gradient_boosting_no_location", "hist_gradient_boosting"]
-    boosted = [name for name in ("lightgbm", "xgboost") if name in model_params]
-    names += boosted
-    if len(boosted) == 2:
-        names += ["blend_no_comps", "blend"]
+    """Model names in evaluation order; learned models only if configured."""
+    names = ["city_median", "neighbourhood_median", "comparables_only"]
+    names += [name for name in ("ridge", "lightgbm", "xgboost") if name in model_params]
+    if "xgboost" in model_params:
+        names += ["xgboost_no_location", "xgboost_no_comps"]
     return names
 
 
 def build_model(
-    name: str, model_params: dict[str, dict[str, Any]], seed: int, *, n_threads: int = 2
-) -> Any:
-    """Return an unfitted estimator that maps the clean feature frame to dollars."""
-    if name == "mean_baseline":
-        return _log_target(DummyRegressor(strategy="mean"))
-    if name == "zipcode_median_baseline":
-        return _log_target(GroupMedianRegressor())
+    name: str,
+    model_params: dict[str, dict[str, Any]],
+    seed: int,
+    *,
+    n_threads: int = 2,
+    comparables: int = 10,
+) -> PerSquareMetre:
+    """Return an unfitted estimator that maps the clean feature frame to lira."""
+    if name == "city_median":
+        return PerSquareMetre(DummyRegressor(strategy="median"))
+    if name == "neighbourhood_median":
+        return PerSquareMetre(GroupMedianRegressor())
+    if name == "comparables_only":
+        return PerSquareMetre(ComparablesRegressor(comparables))
+    if name not in available_models(model_params):
+        raise KeyError(f"Unknown model: {name}")
     if name == "ridge":
-        ridge = Ridge(**model_params["ridge"])
-        return _log_target(Pipeline([("prep", _linear_preprocessor(seed)), ("model", ridge)]))
-    if name in {"hist_gradient_boosting", "hist_gradient_boosting_no_location"}:
-        hgb = HistGradientBoostingRegressor(
-            **model_params["hist_gradient_boosting"], early_stopping=False, random_state=seed
+        prep, model = _linear_steps(seed, comparables), Ridge(**model_params["ridge"])
+    else:
+        prep = _tree_steps(
+            seed,
+            comparables,
+            with_location=name != "xgboost_no_location",
+            with_comps=name != "xgboost_no_comps",
         )
-        prep = _tree_preprocessor(seed, with_location=name == "hist_gradient_boosting")
-        return _log_target(Pipeline([("prep", prep), ("model", hgb)]))
-    if name in {"lightgbm", "xgboost"}:
-        prep = _tree_preprocessor(seed)
-        regressor = _boosted(name, model_params, seed, n_threads)
-        return _log_target(Pipeline([("prep", prep), ("model", regressor)]))
-    if name in {"blend", "blend_no_comps"}:
-        # The mean of both log-price predictions; their errors partly cancel.
-        prep = _tree_preprocessor(seed, with_comps=name == "blend")
-        members = [
-            (member, _boosted(member, model_params, seed, n_threads))
-            for member in ("lightgbm", "xgboost")
-        ]
-        return _log_target(Pipeline([("prep", prep), ("model", VotingRegressor(members))]))
-    raise KeyError(f"Unknown model: {name}")
+        model = _boosted(name.split("_")[0], model_params, seed, n_threads)
+    place = FunctionTransformer(_with_place)
+    return PerSquareMetre(Pipeline([("place", place), ("prep", prep), ("model", model)]))
 
 
 def feature_frame(frame: pd.DataFrame) -> pd.DataFrame:

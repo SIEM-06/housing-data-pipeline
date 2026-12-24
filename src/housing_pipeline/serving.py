@@ -3,94 +3,109 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import joblib
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from housing_pipeline.comps import COMP_FEATURES, ComparableSales
+from housing_pipeline import geo
+from housing_pipeline.comps import COMP_INPUTS, KM_PER_DEGREE, ComparableListings
 from housing_pipeline.features import FEATURE_COLUMNS
 from housing_pipeline.intervals import PriceInterval
-from housing_pipeline.schemas import LAT_RANGE, LONG_RANGE
+from housing_pipeline.modelling import range_inputs
 
-FAR_KM = 8.0
+FEW_LISTINGS = 5
+SHOWN = 5
+
+Heating = Literal[
+    "Combi Boiler", "Central (Metered)", "Central", "Underfloor Heating", "Air Conditioning",
+    "Gas Stove", "Stove", "Floor Radiator", "Fan Coil Unit", "VRV", "No Heating",
+]  # fmt: skip
+Deed = Literal[
+    "Condominium Title", "Construction Easement", "Land Title", "Shared Title", "No Title Deed",
+    "Foreign Owner",
+]  # fmt: skip
 
 
-class HouseFeatures(BaseModel):
-    """One house to price. Areas are in square metres."""
+class UnknownDistrictError(ValueError):
+    """The district is not one of Istanbul's districts in the training data."""
+
+
+class FlatFeatures(BaseModel):
+    """One flat to price. The defaults are what most listings say."""
 
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={
             "example": {
-                "sqm_living": 180, "sqm_lot": 520, "sqm_basement": 40, "bedrooms": 3,
-                "bathrooms": 2.25, "floors": 2, "waterfront": False, "view": 0, "condition": 3,
-                "grade": 8, "yr_built": 1995, "yr_renovated": 0, "zipcode": "98052",
-                "lat": 47.68, "long": -122.12,
+                "district": "Kadıköy", "neighborhood": "Göztepe", "net_sqm": 95,
+                "gross_sqm": 115, "rooms": 2, "halls": 1, "bathrooms": 1, "floor": 3,
+                "total_floors": 8, "building_age": 5,
             }
         },
     )  # fmt: skip
 
-    sqm_living: float = Field(gt=10, le=2000, description="Living area, m²")
-    sqm_lot: float = Field(gt=10, le=200_000, description="Lot area, m²")
-    sqm_basement: float = Field(default=0, ge=0, le=1000, description="Basement area, m²")
-    sqm_living15: float | None = Field(
-        default=None, gt=10, le=2000,
-        description="Average living area of the 15 nearest homes; defaults to sqm_living",
-    )  # fmt: skip
-    sqm_lot15: float | None = Field(
-        default=None, gt=10, le=200_000,
-        description="Average lot area of the 15 nearest homes; defaults to sqm_lot",
-    )  # fmt: skip
-    bedrooms: int = Field(ge=1, le=11)
-    bathrooms: float = Field(ge=0.5, le=8)
-    floors: float = Field(ge=1, le=4)
-    waterfront: bool = False
-    view: int = Field(default=0, ge=0, le=4, description="View score 0-4")
-    condition: int = Field(ge=1, le=5, description="Condition score 1-5")
-    grade: int = Field(ge=1, le=13, description="King County building grade 1-13")
-    yr_built: int = Field(ge=1900, le=2015)
-    yr_renovated: int = Field(default=0, ge=0, le=2015, description="0 if never renovated")
-    zipcode: str = Field(pattern=r"^98\d{3}$", description="King County zipcode")
-    lat: float = Field(ge=LAT_RANGE[0], le=LAT_RANGE[1])
-    long: float = Field(ge=LONG_RANGE[0], le=LONG_RANGE[1])
+    district: str = Field(min_length=2, max_length=40, description="İlçe, for example Kadıköy")
+    neighborhood: str = Field(min_length=2, max_length=60, description="Mahalle")
+    net_sqm: float = Field(ge=20, le=600, description="Net area, m²")
+    gross_sqm: float | None = Field(
+        default=None, ge=20, le=1000, description="Gross area, m²; defaults to 1.18 x net"
+    )
+    rooms: int = Field(ge=1, le=12, description="The 2 in '2+1'")
+    halls: int = Field(default=1, ge=0, le=4, description="The 1 in '2+1'")
+    bathrooms: int = Field(default=1, ge=1, le=10)
+    floor: int | None = Field(default=None, ge=-3, le=70, description="0 is the ground floor")
+    total_floors: int | None = Field(default=None, ge=1, le=70)
+    building_age: int = Field(ge=0, le=150, description="Years")
+    in_complex: bool = Field(default=False, description="In a gated complex (site)")
+    facades: int | None = Field(default=None, ge=1, le=4, description="Sides with windows")
+    faces_south: bool | None = None
+    heating: Heating = "Combi Boiler"
+    furnished: bool = False
+    usage: Literal["Vacant", "Tenant-occupied", "Owner-occupied"] = "Vacant"
+    credit_eligible: bool = Field(default=True, description="A bank would give a mortgage")
+    deed: Deed = "Condominium Title"
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        if self.sqm_basement >= self.sqm_living:
-            raise ValueError("sqm_basement must be smaller than sqm_living")
-        if self.yr_renovated and self.yr_renovated < self.yr_built:
-            raise ValueError("yr_renovated cannot be earlier than yr_built")
+        if self.gross_sqm is not None and self.gross_sqm < self.net_sqm:
+            raise ValueError("gross_sqm cannot be smaller than net_sqm")
+        if self.floor is not None and self.total_floors and self.floor > self.total_floors:
+            raise ValueError("floor cannot be above total_floors")
         return self
 
 
 class Comparable(BaseModel):
-    """An earlier sale of a similar house nearby."""
+    """A similar flat that was on the market."""
 
-    sale_date: str
+    district: str
+    neighborhood: str
     price: float
-    sqm_living: float
     price_per_sqm: float
-    bedrooms: int
-    bathrooms: float
-    grade: int
-    yr_built: int
-    zipcode: str
+    net_sqm: float
+    layout: str
+    floor: int | None
+    building_age: int
     lat: float
     long: float
-    distance_km: float
+    distance_km: float = Field(description="Between the centres of the two neighbourhoods")
 
 
 class Prediction(BaseModel):
-    """What the API returns for one house."""
+    """What the API returns for one flat."""
 
-    predicted_price: float = Field(description="Point estimate, USD (2014-15 price level)")
+    predicted_price: float = Field(description="Estimated asking price, TL, March 2026")
     price_range_low: float
     price_range_high: float
+    price_per_sqm: float
     range_note: str
-    comparables: list[Comparable] = Field(description="Similar sales the estimate leans on")
+    place: str = Field(description="The district and neighbourhood that were priced")
+    neighbourhood_median_per_sqm: float | None
+    comparables: list[Comparable] = Field(description="Similar listings the estimate leans on")
     model_version: str
     warnings: list[str] = Field(default_factory=list)
 
@@ -101,7 +116,9 @@ class PredictionService:
 
     model: Any
     interval: PriceInterval
-    comps: ComparableSales
+    comps: ComparableListings
+    listings: pd.DataFrame
+    neighbourhoods: list[dict[str, Any]]
     metadata: dict[str, Any]
 
     @classmethod
@@ -110,83 +127,152 @@ class PredictionService:
 
         The file is a joblib pickle: only load bundles this pipeline produced.
         """
-        bundle = joblib.load(path)
-        return cls(**bundle)
+        return cls(**joblib.load(path))
 
     @property
     def version(self) -> str:
         return str(self.metadata["model_version"])
 
-    def sales_map(self) -> dict[str, list[Any]]:
-        """Known sales as columns, small enough for a browser to draw them all."""
-        sales = self.comps.sales
-        codes, zipcodes = pd.factorize(sales["zipcode"], sort=True)
+    @cached_property
+    def _places(self) -> dict[tuple[str, str], dict[str, Any]]:
+        """Every known place by spelling-proof key; places with listings win."""
+        borders = geo.centres()[["district", "neighborhood", "lat", "long"]]
+        empty = borders.assign(listings=0, median_per_sqm=None).to_dict(orient="records")
         return {
-            "lat": sales["lat"].round(4).tolist(),
-            "long": sales["long"].round(4).tolist(),
-            "price_per_sqm": (sales["price"] / sales["sqm_living"]).round().astype(int).tolist(),
-            "zip": codes.tolist(),
-            "zipcodes": [str(z) for z in zipcodes],
+            (geo.name_key(p["district"]), geo.name_key(p["neighborhood"])): p
+            for p in [*empty, *self.neighbourhoods]
         }
 
-    def to_frame(self, house: HouseFeatures) -> pd.DataFrame:
+    @cached_property
+    def _districts(self) -> dict[str, str]:
+        return {key[0]: place["district"] for key, place in self._places.items()}
+
+    @cached_property
+    def map(self) -> dict[str, Any]:
+        """GeoJSON of the neighbourhoods with their price level, plus those without a border."""
+        features = []
+        drawn = set()
+        for feature in geo.boundaries()["features"]:
+            names = feature["properties"]
+            key = (geo.name_key(names["district"]), geo.name_key(names["neighborhood"]))
+            place = self._places[key]
+            drawn.add(key)
+            properties = {
+                name: place[name]
+                for name in ("district", "neighborhood", "listings", "median_per_sqm")
+            }
+            features.append(feature | {"properties": properties})
+        others = [
+            {name: p[name] for name in ("district", "neighborhood", "listings", "median_per_sqm")}
+            for key, p in self._places.items() if key not in drawn
+        ]  # fmt: skip
+        return {
+            "type": "FeatureCollection",
+            "attribution": "Borders © OpenStreetMap contributors, ODbL",
+            "features": features,
+            "without_border": others,
+        }
+
+    def find_place(self, district: str, neighborhood: str) -> tuple[dict[str, Any], str | None]:
+        """(place, warning). Unknown neighbourhoods fall back to the district."""
+        key = geo.name_key(district)
+        if key not in self._districts:
+            known = ", ".join(sorted(self._districts.values()))
+            raise UnknownDistrictError(f"unknown district '{district}'; known: {known}")
+        name = self._districts[key]
+        place = self._places.get((key, geo.name_key(neighborhood)))
+        if place is None:
+            row = pd.DataFrame([{"district": name, "neighborhood": neighborhood}])
+            where = geo.locate(row).iloc[0]
+            place = {
+                "district": name, "neighborhood": neighborhood, "listings": 0,
+                "median_per_sqm": None, "lat": float(where["lat"]), "long": float(where["long"]),
+            }  # fmt: skip
+            return place, (
+                f"'{neighborhood}' is not a known neighbourhood of {name}; "
+                "priced at the centre of the district"
+            )
+        if place["listings"] < FEW_LISTINGS:
+            return place, (
+                f"only {place['listings']} listings were seen in {place['neighborhood']}; "
+                "the estimate leans on its surroundings"
+            )
+        return place, None
+
+    def to_frame(self, flat: FlatFeatures, place: dict[str, Any]) -> pd.DataFrame:
         """Turn a validated request into the single-row frame the model expects."""
-        reference_year = int(self.metadata["reference_year"])
         row = {
-            "sqm_living": house.sqm_living,
-            "sqm_lot": house.sqm_lot,
-            "sqm_above": house.sqm_living - house.sqm_basement,
-            "sqm_basement": house.sqm_basement,
-            "sqm_living15": house.sqm_living15 or house.sqm_living,
-            "sqm_lot15": house.sqm_lot15 or house.sqm_lot,
-            "bedrooms": house.bedrooms,
-            "bathrooms": house.bathrooms,
-            "floors": house.floors,
-            "waterfront": int(house.waterfront),
-            "view": house.view,
-            "condition": house.condition,
-            "grade": house.grade,
-            "yr_built": house.yr_built,
-            "was_renovated": int(house.yr_renovated > 0),
-            "house_age": max(reference_year - house.yr_built, 0),
-            "lat": house.lat,
-            "long": house.long,
-            "zipcode": house.zipcode,
-            # The house is priced as if it sold the day after the last known sale.
-            "sale_date": pd.Timestamp(self.metadata["priced_as_of"]),
+            "seller": "",
+            **{name: place[name] for name in ("district", "neighborhood", "lat", "long")},
+            "net_sqm": flat.net_sqm,
+            "gross_sqm": flat.gross_sqm or round(1.18 * flat.net_sqm),
+            "rooms": flat.rooms,
+            "halls": flat.halls,
+            "bathrooms": flat.bathrooms,
+            "floor": np.nan if flat.floor is None else flat.floor,
+            "total_floors": flat.total_floors or np.nan,
+            "building_age": flat.building_age,
+            "in_complex": int(flat.in_complex),
+            "facades": flat.facades or np.nan,
+            "faces_south": np.nan if flat.faces_south is None else float(flat.faces_south),
+            "heating": flat.heating,
+            "furnished": "Furnished" if flat.furnished else "Unfurnished",
+            "usage": flat.usage,
+            "credit": "Eligible" if flat.credit_eligible else "Not Eligible",
+            "deed": flat.deed,
         }
-        frame = pd.DataFrame([row])
-        frame[COMP_FEATURES] = self.comps.features(frame)
-        return frame
+        return pd.DataFrame([row]).loc[:, FEATURE_COLUMNS]
 
-    def predict(self, house: HouseFeatures) -> Prediction:
-        frame = self.to_frame(house)
-        inputs = frame.loc[:, FEATURE_COLUMNS]
-        estimate = self.model.predict(inputs)
+    def similar(self, frame: pd.DataFrame) -> list[Comparable]:
+        """The closest listings, at most one per estate office, for showing to a person."""
+        rows = self.comps.nearest(frame[COMP_INPUTS])[0][0]
+        _, first = np.unique(self.comps.seller_[rows], return_index=True)
+        shown = self.listings.iloc[rows[np.sort(first)[:SHOWN]]]
+        here = frame.iloc[0]
+        return [
+            Comparable(
+                **{
+                    name: getattr(row, name)
+                    for name in ("district", "neighborhood", "price", "net_sqm", "layout")
+                },
+                price_per_sqm=round(row.price / row.net_sqm),
+                floor=None if pd.isna(row.floor) else int(row.floor),
+                building_age=int(row.building_age),
+                lat=row.lat,
+                long=row.long,
+                distance_km=round(
+                    float(
+                        np.hypot(
+                            (row.lat - here["lat"]) * KM_PER_DEGREE[0],
+                            (row.long - here["long"]) * KM_PER_DEGREE[1],
+                        )
+                    ),
+                    1,
+                ),
+            )
+            for row in shown.itertuples()
+        ]
+
+    def predict(self, flat: FlatFeatures) -> Prediction:
+        place, warning = self.find_place(flat.district, flat.neighborhood)
+        frame = self.to_frame(flat, place)
+        estimate = self.model.predict(frame)
+        low, high = self.interval.predict(range_inputs(frame, self.comps), estimate)
         price = float(estimate[0])
-        low, high = self.interval.predict(inputs, estimate)
         measured = self.metadata["interval"]
-        warnings = []
-        nearest = self.comps.lookup(frame, limit=1)
-        if nearest and nearest[0]["distance_km"] > FAR_KM:
-            warnings.append(
-                f"the most similar known sale is {nearest[0]['distance_km']:.0f} km away; "
-                "treat the estimate with care"
-            )
-        if house.zipcode not in set(self.metadata["known_zipcodes"]):
-            warnings.append(
-                f"zipcode {house.zipcode} was not in the training data; "
-                "its neighbourhood effect falls back to the county-wide average"
-            )
         return Prediction(
-            predicted_price=round(price, -2),
-            price_range_low=round(float(low[0]), -2),
-            price_range_high=round(float(high[0]), -2),
+            predicted_price=round(price, -4),
+            price_range_low=round(float(low[0]), -4),
+            price_range_high=round(float(high[0]), -4),
+            price_per_sqm=round(price / flat.net_sqm, -2),
             range_note=(
-                f"built to contain {measured['level']:.0%} of sales; on later sales it had not "
-                f"seen it contained {measured['test_coverage']:.0%}. Not a guarantee"
+                f"built to contain {measured['level']:.0%} of asking prices; on listings of "
+                f"estate offices it had not seen it contained {measured['test_coverage']:.0%}. "
+                "Not a guarantee"
             ),
-            comparables=self.comps.lookup(frame),
+            place=f"{place['neighborhood']}, {place['district']}",
+            neighbourhood_median_per_sqm=place["median_per_sqm"],
+            comparables=self.similar(frame),
             model_version=self.version,
-            warnings=warnings,
+            warnings=[warning] if warning else [],
         )

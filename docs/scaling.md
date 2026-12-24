@@ -6,16 +6,16 @@ This project runs on one laptop, and that is the right size for it. This note ex
 
 | Engine | Work | Wall time | Source |
 |---|---|---|---|
-| DuckDB 2.0.1, in-process | all four marts over 21,419 rows | 0.11 to 0.14 s across runs | `reports/run_manifest.json` (0.17 s in the latest run, on a busy machine) |
-| PySpark 4.3.0, `local[2]` | one mart (zipcode aggregation) | 15 to 34 s across runs | `reports/spark_check.md` |
+| DuckDB 2.0.1, in-process | all five marts over 23,698 rows | 0.11 s | `reports/run_manifest.json` |
+| PySpark 4.3.0, `local[2]` | one mart (district aggregation) | 14.8 s | `reports/spark_check.md` |
 
-The Spark job produced the same 70 rows, the same ranking and identical values (largest absolute difference 0). Nearly all of its time is JVM and session start-up; the machine was also shared with other jobs, which explains the spread. The comparison is not "DuckDB is faster than Spark". It is that at this size a cluster engine buys nothing and costs start-up time, a JVM and an extra dependency.
+The Spark job produced the same 38 rows, the same ranking and identical values (largest absolute difference 0). Nearly all of its time is JVM and session start-up. The comparison is not "DuckDB is faster than Spark". It is that at this size a cluster engine buys nothing and costs start-up time, a JVM and an extra dependency.
 
 I ran Spark only in local mode on this one machine. I have not run this job on a cluster.
 
 ## Why DuckDB is the right-sized choice here
 
-- The clean layer is 21,419 rows and about 1 MB of Parquet. It fits in memory thousands of times over.
+- The clean layer is 23,698 rows and under 1 MB of Parquet. It fits in memory thousands of times over.
 - DuckDB reads Parquet in place, is columnar and vectorised, and runs inside the Python process: nothing to deploy, secure or pay for.
 - The SQL is plain ANSI with window functions; it moves to another engine with small changes (`MEDIAN`, `getvariable`).
 
@@ -36,13 +36,13 @@ A design mapping. **Nothing here was deployed**; service names are the standard 
 
 | Stage | In this repo | AWS | Google Cloud | What changes in the code |
 |---|---|---|---|---|
-| Landing and lake storage | `data/`, `lake/*.parquet` | S3 | Cloud Storage | paths become `s3://` or `gs://`; partition `clean/` by sale month |
+| Landing and lake storage | `data/`, `lake/*.parquet` | S3 | Cloud Storage | paths become `s3://` or `gs://`; partition `clean/` by snapshot date |
 | Ingest and clean | pandas + pandera | Glue or EMR (Spark) | Dataproc or Dataflow | `transforms.py` logic rewritten as Spark DataFrame code; schemas stay as contracts |
-| Comparable sales | NumPy, one search per day | Glue or EMR with a spatial join | Dataproc, BigQuery GIS | search per sale month and region instead of the whole county |
+| Comparable listings | SciPy k-d tree in memory | a vector index or a spatial join | BigQuery GIS or Vertex AI Vector Search | one index per city or district |
 | SQL marts | DuckDB + `sql/*.sql` | Athena | BigQuery | SQL files reused with dialect edits; outputs become tables |
-| Large-scale transforms | `spark/zipcode_price_per_sqm.py` | EMR, Databricks | Dataproc, Databricks | master URL and storage paths only |
+| Large-scale transforms | `spark/district_price_per_sqm.py` | EMR, Databricks | Dataproc, Databricks | master URL and storage paths only |
 | Orchestration | `housing-pipeline run`, Makefile | Step Functions, MWAA (Airflow) | Cloud Composer, Workflows | each stage becomes a task; the manifest becomes task metadata |
-| Training and tracking | scikit-learn, XGBoost, local MLflow | SageMaker, managed MLflow | Vertex AI | tracking URI and artefact store |
+| Training and tracking | XGBoost, local MLflow | SageMaker, managed MLflow | Vertex AI | tracking URI and artefact store |
 | Serving | FastAPI + Dockerfile | ECS, App Runner | Cloud Run | container deploy; autoscaling; model pulled from a registry |
 | Secrets | `HOUSING_API_KEY` env var | Secrets Manager | Secret Manager | secret injected as an env var at deploy time; code unchanged |
 | Data quality | pandera, `reports/data_quality.md` | same, results to CloudWatch | same, results to Cloud Monitoring | failures page someone instead of exiting non-zero |
@@ -52,9 +52,9 @@ A design mapping. **Nothing here was deployed**; service names are the standard 
 - Layer boundaries with explicit contracts.
 - Counting rows in and out of every step.
 - SQL in versioned files.
-- Evaluating on later data than the model was trained on.
+- Testing on estate offices the model has not seen.
 - Secrets outside the repository.
 
 ## What the Spark module shows
 
-`spark/zipcode_price_per_sqm.py` reads the same clean Parquet and produces the same columns as `sql/01_zipcode_price_per_sqm.sql`. `make spark` runs it and compares the result with the DuckDB mart, failing if they differ. It needs Java 17 or newer. One practical note: PySpark 4.3 warns that it does not fully support pandas 3 yet; the job only uses Spark DataFrames and collects 70 rows, and it ran without problems.
+`spark/district_price_per_sqm.py` reads the same clean Parquet and produces the same columns as `sql/01_district_price_per_sqm.sql`. `make spark` runs it and compares the result with the DuckDB mart, failing if they differ. It needs Java 17 or newer. One practical note: PySpark 4.3 warns that it does not fully support pandas 3 yet; the job only uses Spark DataFrames and collects 38 rows, and it ran without problems.

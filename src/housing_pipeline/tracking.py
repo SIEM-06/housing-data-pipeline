@@ -69,11 +69,11 @@ def runs_table(experiment_id: str, pipeline_run_id: str) -> pd.DataFrame:
         "tags.model": "model",
         "tags.split": "split",
         "metrics.test_mae": "test_mae",
-        "metrics.test_mape": "test_mape",
+        "metrics.test_median_ape": "test_median_ape",
         "metrics.test_r2": "test_r2",
         "metrics.val_mae": "val_mae",
         "metrics.fit_seconds": "fit_seconds",
         "run_id": "mlflow_run_id",
     }
     table = runs.loc[:, list(columns)].rename(columns=columns)
-    return table.sort_values(["split", "test_mae"], ascending=[False, True]).reset_index(drop=True)
+    return table.sort_values(["split", "test_mae"], ascending=[True, True]).reset_index(drop=True)

@@ -14,28 +14,22 @@ from housing_pipeline.schemas import ValidationResult
 
 
 def profile(frame: pd.DataFrame) -> dict[str, Any]:
-    """Minimal profile of a layer: size, nulls, duplicate keys, date range."""
-    key = "house_id" if "house_id" in frame.columns else "id"
-    out: dict[str, Any] = {
+    """Minimal profile of a layer: size, nulls, duplicate keys, price range."""
+    return {
         "rows": len(frame),
         "columns": int(frame.shape[1]),
         "null_cells": int(frame.isna().sum().sum()),
-        "duplicate_house_ids": int(frame[key].duplicated().sum()),
+        "duplicate_listing_ids": int(frame["listing_id"].duplicated().sum()),
         "price_min": float(frame["price"].min()),
         "price_median": float(frame["price"].median()),
         "price_max": float(frame["price"].max()),
     }
-    if "sale_date" in frame.columns:
-        out["sale_date_min"] = frame["sale_date"].min().strftime("%Y-%m-%d")
-        out["sale_date_max"] = frame["sale_date"].max().strftime("%Y-%m-%d")
-    return out
 
 
 def build_quality_summary(
     raw: pd.DataFrame,
     clean: pd.DataFrame,
     validations: list[ValidationResult],
-    outliers: dict[str, float],
     manifest: RunManifest,
 ) -> dict[str, Any]:
     clean_steps = [
@@ -61,14 +55,16 @@ def build_quality_summary(
         "rows_dropped_total": len(raw) - len(clean),
         "drop_reasons": reasons,
         "steps": clean_steps,
-        "price_outliers": outliers,
+        "missing_by_column": {
+            name: float(share) for name, share in clean.isna().mean().items() if share > 0
+        },
+        "without_border": int((~clean["has_border"]).sum()),
         "validations": [v.to_dict() for v in validations],
     }
 
 
 def render_quality_report(summary: dict[str, Any], config: PipelineConfig) -> str:
     raw, clean = summary["raw"], summary["clean"]
-    out = summary["price_outliers"]
     lines = [
         "# Data quality report",
         "",
@@ -76,14 +72,16 @@ def render_quality_report(summary: dict[str, Any], config: PipelineConfig) -> st
         "",
         "## Layer summary",
         "",
-        "| Layer | Rows | Columns | Null cells | Duplicate house ids | Median price |",
-        "|---|---|---|---|---|---|",
-        f"| raw | {raw['rows']:,} | {raw['columns']} | {raw['null_cells']} | "
-        f"{raw['duplicate_house_ids']} | ${raw['price_median']:,.0f} |",
-        f"| clean | {clean['rows']:,} | {clean['columns']} | {clean['null_cells']} | "
-        f"{clean['duplicate_house_ids']} | ${clean['price_median']:,.0f} |",
+        "| Layer | Rows | Columns | Null cells | Duplicate ids | Lowest | Median | Highest price |",
+        "|---|---|---|---|---|---|---|---|",
+        *(
+            f"| {name} | {p['rows']:,} | {p['columns']} | {p['null_cells']:,} | "
+            f"{p['duplicate_listing_ids']} | {p['price_min']:,.0f} | {p['price_median']:,.0f} | "
+            f"{p['price_max']:,.0f} |"
+            for name, p in (("raw", raw), ("clean", clean))
+        ),
         "",
-        f"Sales in the clean layer run from {clean['sale_date_min']} to {clean['sale_date_max']}.",
+        "Prices are asking prices in Turkish lira.",
         "",
         "## Cleaning steps and row counts",
         "",
@@ -102,15 +100,20 @@ def render_quality_report(summary: dict[str, Any], config: PipelineConfig) -> st
         f"Total dropped: **{summary['rows_dropped_total']}** of {raw['rows']:,} rows "
         f"({1 - kept:.2%}); {clean['rows']:,} rows reach the clean layer.",
         "",
-        "## Price outliers: flagged, not dropped",
+        "The price rule compares a listing with its own neighbourhood, so expensive flats in "
+        "expensive neighbourhoods stay. Price typos are removed from the model's test rows as "
+        "well: the reported errors say nothing about listings with a wrong digit.",
         "",
-        f"Rule: price outside Q1 - k x IQR or Q3 + k x IQR with k = "
-        f"{config.cleaning.outlier_iqr_multiplier:g}. Fences: ${max(out['lower_fence'], 0):,.0f} "
-        f"to ${out['upper_fence']:,.0f}. **{out['flagged']:,} rows** "
-        f"({out['flagged'] / clean['rows']:.2%}) are above the upper fence and carry "
-        "`is_price_outlier = true`. They are real, expensive houses rather than errors, so they "
-        "stay in the lake and in the model's training and test sets; the model report shows "
-        "separately how the model does on them.",
+        "## What sellers leave out",
+        "",
+        "Missing values stay missing; the models handle them.",
+        "",
+        "| Column | Missing |",
+        "|---|---|",
+        *(f"| `{name}` | {share:.1%} |" for name, share in summary["missing_by_column"].items()),
+        "",
+        f"{summary['without_border']:,} listings are in a neighbourhood that has no border in the "
+        "map data; they are placed at the centre of their district.",
         "",
         "## Contract checks",
         "",

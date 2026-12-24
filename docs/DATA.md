@@ -1,69 +1,71 @@
 # Data
 
-## Source
+## Listings
 
-**House Sales in King County, USA**: 21,613 home sales in King County, Washington (which includes Seattle) between 2 May 2014 and 27 May 2015, with 21 columns.
+**Istanbul Apartment Prices 2026**: 24,767 flats for sale in 38 districts of Istanbul, 30 columns, collected from a listing site by **Enes Ulusoy** and published on Kaggle as `brahimenesulusoy/istanbul-apartment-prices-2026`. The collection timestamps run from 9 to 14 March 2026.
 
-- Original publication: the Kaggle dataset "House Sales in King County, USA" (`harlfoxem/housesalesprediction`), listed there under **CC0: Public Domain**. I cite the slug and licence as they are generally known; Kaggle could not be opened from the environment this was built in, so check the dataset page yourself before relying on the licence.
-- Kaggle is not reachable from every environment (and needs an account), so the pipeline downloads a GitHub-hosted copy of the same file, pinned to one commit so the bytes cannot change:
+- **Licence:** CC BY-SA 4.0, as stated in the data note of the copy used here. I could not read the licence on the Kaggle page itself, so check it there before you reuse the data.
+- **Download:** Kaggle needs an account, so the pipeline fetches a public GitHub copy, pinned to one commit:
 
 ```
-https://raw.githubusercontent.com/Shreyas3108/house-price-prediction/832e91e7ee468c8b39874e0aa67288c5051271f1/kc_house_data.csv
-SHA-256  d0875baa0251b21d4bdc9d2ae940a4fe0bb6009824f23dd0e2a5b2bf04557b7e
-Size     2,515,206 bytes, 21,613 data rows, 21 columns
+https://raw.githubusercontent.com/cengizhankeskin/istanbul-house-price-prediction/65db6c254e725ced2dae0c12a421ce9f13c09a06/istanbul_apartment_prices_2026.csv
+SHA-256  deae68754935a405101a0c4874ae0de58709ee1564fcd262c56ea4a079e0e998
 ```
 
-The mirror is a third-party repository, not the original publisher. What I verified: the row count (21,613), the 21 column names in the original order, the date range and the original Kaggle value format (`20141013T000000` dates). What I could not verify from here: a byte-for-byte comparison with the file on Kaggle, because Kaggle was not reachable. If you have Kaggle access, download the original and compare the SHA-256.
+The copy is a third party's, not the author's. What the pipeline verifies: checksum, header, row count. What it cannot verify: that the copy equals the file on Kaggle.
 
-The CSV is **not committed** to this repository. `data/` is git-ignored.
+The CSV is **not committed**; `data/` is git-ignored. `make data` downloads it, and a mismatch stops the run. The listings were scraped, so the terms of the original site may also matter to anyone who wants to do more than study them.
 
-## How to obtain
+### What the numbers are
 
-```bash
-make data                         # or: python scripts/download_data.py
-```
+- **Asking prices, not sale prices.** What the buyer finally paid is unknown.
+- **One snapshot.** There is no time axis, so nothing here says how prices move.
+- **One site.** Flats sold privately or listed elsewhere are missing.
 
-The script downloads to `data/kc_house_data.csv`, then checks the SHA-256, the header and the row count. A mismatch deletes the partial file and stops. URL and checksum live in `config/pipeline.yaml` under `source:`.
-
-To use a copy you downloaded yourself, place it at `data/kc_house_data.csv`. If its checksum differs (for example a re-export with different quoting), update `source.sha256` in the config knowingly.
-
-## Columns in the source
+### Columns used
 
 | Column | Meaning |
 |---|---|
-| `id` | House identifier (a house sold twice appears twice) |
-| `date` | Sale date, `YYYYMMDDT000000` |
-| `price` | Sale price, USD (the prediction target) |
-| `bedrooms`, `bathrooms` | Counts; bathrooms in quarter steps |
-| `sqft_living`, `sqft_lot` | Living area and lot area, square feet |
-| `floors` | Number of floors, half steps |
-| `waterfront` | 1 if on the waterfront |
-| `view` | View score 0-4 |
-| `condition` | Condition score 1-5 |
-| `grade` | King County building grade 1-13 (7 is average construction) |
-| `sqft_above`, `sqft_basement` | Living area above ground and in the basement |
-| `yr_built`, `yr_renovated` | Year built; year renovated or 0 |
-| `zipcode`, `lat`, `long` | Location |
-| `sqft_living15`, `sqft_lot15` | Average living and lot area of the 15 nearest homes |
+| `price` | Asking price in Turkish lira (the target) |
+| `district`, `neighborhood` | İlçe and mahalle |
+| `net_sqm`, `gross_sqm` | Net and gross area |
+| `rooms`, `halls` | A "2+1" has 2 rooms and 1 hall |
+| `floor`, `total_floors` | Negative floors are basements |
+| `building_age` | Years, 0 is new |
+| `bathroom_count`, `heating_type`, `furnished`, `usage_status`, `is_in_complex`, `orientation` | What the listing says about the flat |
+| `credit_eligible`, `deed_status` | Whether a bank would lend on it; the kind of title |
+| `listing_id` | The part before the dash is shared by listings of one office |
+
+`price_per_sqm` in the source is recomputed on net area. Not used: maintenance fee, complex name and fuel type (more than half empty) and whether the seller would accept an exchange.
+
+**Estate office** is my inference: listings whose id starts with the same number share an office. The source does not document this. It matters only for splitting train and test and for leaving a flat's own office out of its comparables.
+
+## Neighbourhood borders
+
+`src/housing_pipeline/data/neighbourhoods.geojson` holds 730 simplified borders, built by `scripts/build_boundaries.py` from [sahircansurmeli/istanbul-geojson](https://github.com/sahircansurmeli/istanbul-geojson) at commit `c9bf151`. The borders come from OpenStreetMap: **© OpenStreetMap contributors**, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The simplified file is a derived database and stays under the ODbL.
+
+A flat is placed at the centre of its neighbourhood. 281 cleaned listings are in a neighbourhood without a border and are placed at the centre of their district.
 
 ## What the clean layer changes
 
-Recorded per run in `reports/data_quality.md`. In the committed run:
+Recorded per run in [`reports/data_quality.md`](../reports/data_quality.md). In the committed run 24,767 listings become 23,698:
 
-- 177 earlier sales of houses that sold twice are dropped (latest sale kept).
-- 13 rows with 0 bedrooms, 1 row with 33 bedrooms and 3 rows with no bathroom are dropped.
-- Areas are converted to square metres (`sqm_*`); `price_per_sqm`, `sale_year`, `sale_month`, `house_age`, `was_renovated` are added.
-- 422 sales above $1,605,150 are flagged `is_price_outlier` and kept.
+| Rule | Removed |
+|---|---|
+| Impossible sizes (net area under 20 or over 600 m², net larger than gross, more than 70 floors, ...) | 49 |
+| Price per m² more than 5 times above or below the neighbourhood's median: a wrong digit | 39 |
+| The same flat listed again | 981 |
 
-Result: 21,419 rows, 27 columns, no nulls, one row per house.
+Missing values stay missing: 21.6% of listings do not say which way the flat faces and 6.9% give no floor.
 
-## Known quirks
+The price rule also removes such rows from the test data, so the reported errors say nothing about listings with a wrong digit.
 
-- The source has no missing values, which is unusual and suggests it was prepared before publication.
-- May 2014 and May 2015 are partial months.
-- 12 houses have `yr_built` one year after the sale year (sold before completion); their `house_age` is set to 0.
-- `grade`, `condition` and `view` are assessor scores, not measurements.
+## Gaps
+
+- 38 of 39 districts: Şile has no listing, Çatalca only 7.
+- No street address, view, condition of the flat, photos or listing text.
+- Prices of 24,000 TL and 11.5 billion TL in the raw file show that nobody checked what sellers typed.
 
 ## Privacy and ethics
 
-The records are public property-sale records without names. Coordinates and prices can still identify a specific house, so the reports only publish aggregates and a handful of house ids in the bargain table. Location is the strongest predictor of price, and location correlates with income and with the demographics of a neighbourhood; a model like this must not be used for lending, insurance or any decision about a person.
+The data has no names, phone numbers or addresses. The reports publish aggregates only. Location is the strongest predictor of price and is tied to income; a model like this must not be used for lending, insurance, taxes or any decision about a person.

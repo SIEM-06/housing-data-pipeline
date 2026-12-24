@@ -1,133 +1,138 @@
 {
   "raw": {
-    "rows": 21613,
-    "columns": 21,
-    "null_cells": 0,
-    "duplicate_house_ids": 177,
-    "price_min": 75000.0,
-    "price_median": 450000.0,
-    "price_max": 7700000.0
+    "rows": 24767,
+    "columns": 30,
+    "null_cells": 119091,
+    "duplicate_listing_ids": 0,
+    "price_min": 24000.0,
+    "price_median": 6750000.0,
+    "price_max": 11500000000.0
   },
   "clean": {
-    "rows": 21419,
-    "columns": 27,
-    "null_cells": 0,
-    "duplicate_house_ids": 0,
-    "price_min": 78000.0,
-    "price_median": 450500.0,
-    "price_max": 7700000.0,
-    "sale_date_min": "2014-05-02",
-    "sale_date_max": "2015-05-27"
+    "rows": 23698,
+    "columns": 26,
+    "null_cells": 13917,
+    "duplicate_listing_ids": 0,
+    "price_min": 550000.0,
+    "price_median": 6750000.0,
+    "price_max": 435000000.0
   },
-  "rows_dropped_total": 194,
+  "rows_dropped_total": 1069,
   "drop_reasons": {
-    "earlier sale of a resold house (kept last)": 177,
-    "bedrooms < 1": 13,
-    "bedrooms > 11": 1,
-    "bathrooms < 0.5": 3
+    "net area under 20 m\u00b2": 7,
+    "net area over 600 m\u00b2": 7,
+    "net area larger than gross area": 2,
+    "net area under 40% of gross": 21,
+    "more than 12 rooms": 5,
+    "building with more than 70 floors": 3,
+    "building older than 150 years": 4,
+    "price per m\u00b2 over 5x the neighbourhood median": 21,
+    "price per m\u00b2 under 1/5 of the neighbourhood median": 18,
+    "same flat listed again": 981
   },
   "steps": [
     {
-      "step": "parse_sale_date",
-      "rows_in": 21613,
-      "rows_out": 21613,
-      "rows_dropped": 0,
-      "dropped": {}
-    },
-    {
-      "step": "drop_exact_duplicates",
-      "rows_in": 21613,
-      "rows_out": 21613,
-      "rows_dropped": 0,
-      "dropped": {}
-    },
-    {
-      "step": "keep_one_sale_per_house",
-      "rows_in": 21613,
-      "rows_out": 21436,
-      "rows_dropped": 177,
+      "step": "drop_impossible_sizes",
+      "rows_in": 24767,
+      "rows_out": 24718,
+      "rows_dropped": 49,
       "dropped": {
-        "earlier sale of a resold house (kept last)": 177
+        "net area under 20 m\u00b2": 7,
+        "net area over 600 m\u00b2": 7,
+        "net area larger than gross area": 2,
+        "net area under 40% of gross": 21,
+        "more than 12 rooms": 5,
+        "building with more than 70 floors": 3,
+        "building older than 150 years": 4
       }
     },
     {
-      "step": "drop_invalid_rooms",
-      "rows_in": 21436,
-      "rows_out": 21419,
-      "rows_dropped": 17,
+      "step": "drop_price_typos",
+      "rows_in": 24718,
+      "rows_out": 24679,
+      "rows_dropped": 39,
       "dropped": {
-        "bedrooms < 1": 13,
-        "bedrooms > 11": 1,
-        "bathrooms < 0.5": 3
+        "price per m\u00b2 over 5x the neighbourhood median": 21,
+        "price per m\u00b2 under 1/5 of the neighbourhood median": 18
       }
     },
     {
-      "step": "flag_price_outliers",
-      "rows_in": 21419,
-      "rows_out": 21419,
-      "rows_dropped": 0,
-      "dropped": {}
+      "step": "drop_repeated_flats",
+      "rows_in": 24679,
+      "rows_out": 23698,
+      "rows_dropped": 981,
+      "dropped": {
+        "same flat listed again": 981
+      }
     },
     {
-      "step": "add_derived_columns",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "step": "add_columns",
+      "rows_in": 23698,
+      "rows_out": 23698,
       "rows_dropped": 0,
       "dropped": {}
     }
   ],
-  "price_outliers": {
-    "lower_fence": -635200.0,
-    "upper_fence": 1605150.0,
-    "flagged": 422
+  "missing_by_column": {
+    "bathrooms": 0.010085239260697106,
+    "floor": 0.06886657101865136,
+    "total_floors": 4.219765381044814e-05,
+    "facades": 0.21558781331757954,
+    "faces_south": 0.21558781331757954,
+    "heating": 0.0027850451514895773,
+    "furnished": 0.04333699046333024,
+    "usage": 0.029496160013503248,
+    "credit": 0.0014347202295552368,
+    "deed": 4.219765381044814e-05
   },
+  "without_border": 281,
   "validations": [
     {
-      "dataset": "raw.house_sales",
-      "rows": 21613,
-      "checks_run": 42,
+      "dataset": "raw.listings",
+      "rows": 24767,
+      "checks_run": 46,
       "passed": true,
       "failures": []
     },
     {
-      "dataset": "clean.house_sales",
-      "rows": 21419,
-      "checks_run": 53,
+      "dataset": "clean.listings",
+      "rows": 23698,
+      "checks_run": 43,
       "passed": true,
       "failures": []
     },
     {
-      "dataset": "marts.zipcode_price_per_sqm",
-      "rows": 70,
-      "checks_run": 12,
+      "dataset": "marts.district_price_per_sqm",
+      "rows": 38,
+      "checks_run": 10,
       "passed": true,
       "failures": []
     },
     {
-      "dataset": "marts.monthly_seasonality",
-      "rows": 13,
-      "checks_run": 7,
+      "dataset": "marts.neighbourhood_price_per_sqm",
+      "rows": 740,
+      "checks_run": 8,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "dataset": "marts.age_premium",
+      "rows": 6,
+      "checks_run": 6,
+      "passed": true,
+      "failures": []
+    },
+    {
+      "dataset": "marts.layout_price",
+      "rows": 15,
+      "checks_run": 8,
       "passed": true,
       "failures": []
     },
     {
       "dataset": "marts.bargain_listings",
-      "rows": 1710,
-      "checks_run": 11,
-      "passed": true,
-      "failures": []
-    },
-    {
-      "dataset": "marts.grade_vs_price",
-      "rows": 11,
-      "checks_run": 7,
-      "passed": true,
-      "failures": []
-    },
-    {
-      "dataset": "features.house_sales",
-      "rows": 21419,
-      "checks_run": 13,
+      "rows": 2700,
+      "checks_run": 8,
       "passed": true,
       "failures": []
     }

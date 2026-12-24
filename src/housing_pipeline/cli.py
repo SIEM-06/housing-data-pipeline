@@ -18,7 +18,7 @@ from housing_pipeline.manifest import RunManifest
 app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,
-    help="Raw house sales -> validated Parquet lake -> DuckDB marts -> price model.",
+    help="Raw listings -> validated Parquet lake -> DuckDB marts -> price model.",
 )
 log = get_logger("cli")
 
@@ -27,9 +27,8 @@ class Stage(StrEnum):
     ingest = "ingest"
     clean = "clean"
     marts = "marts"
-    features = "features"
     train = "train"
-    data = "data"  # ingest + clean + marts + features
+    data = "data"  # ingest + clean + marts
     all = "all"  # data + train
 
 
@@ -37,10 +36,9 @@ STAGE_ORDER: dict[Stage, list[Stage]] = {
     Stage.ingest: [Stage.ingest],
     Stage.clean: [Stage.clean],
     Stage.marts: [Stage.marts],
-    Stage.features: [Stage.features],
     Stage.train: [Stage.train],
-    Stage.data: [Stage.ingest, Stage.clean, Stage.marts, Stage.features],
-    Stage.all: [Stage.ingest, Stage.clean, Stage.marts, Stage.features, Stage.train],
+    Stage.data: [Stage.ingest, Stage.clean, Stage.marts],
+    Stage.all: [Stage.ingest, Stage.clean, Stage.marts, Stage.train],
 }
 
 ConfigOption = Annotated[
@@ -82,7 +80,7 @@ def run_stages(config: PipelineConfig, stages: list[Stage]) -> RunManifest:
                 out = run_clean(config, manifest)
                 summary = build_quality_summary(
                     out["raw_frame"], out["clean_frame"], [out["raw"], out["clean"]],
-                    out["outliers"], manifest,
+                    manifest,
                 )  # fmt: skip
                 write_quality_report(summary, config)
             elif stage is Stage.marts:
@@ -90,10 +88,6 @@ def run_stages(config: PipelineConfig, stages: list[Stage]) -> RunManifest:
 
                 out = run_marts(config, manifest)
                 _update_quality(config, out["validations"])
-            elif stage is Stage.features:
-                from housing_pipeline.stages import run_features
-
-                _update_quality(config, [run_features(config, manifest)])
             elif stage is Stage.train:
                 from housing_pipeline.modelling import run_train
 

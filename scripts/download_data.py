@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Download and verify the King County house-sales CSV.
+"""Download and verify the Istanbul listings CSV.
 
 Usage:
     python scripts/download_data.py [--config config/pipeline.yaml] [--force]

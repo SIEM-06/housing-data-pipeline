@@ -3,12 +3,14 @@
 # absolute. Override the file with --config or HOUSING_PIPELINE_CONFIG.
 
 source:
-  # GitHub-hosted copy of the Kaggle "House Sales in King County, USA" CSV
-  # (CC0). Pinned to a commit so the bytes cannot change under us.
-  url: "https://raw.githubusercontent.com/Shreyas3108/house-price-prediction/832e91e7ee468c8b39874e0aa67288c5051271f1/kc_house_data.csv"
-  sha256: "d0875baa0251b21d4bdc9d2ae940a4fe0bb6009824f23dd0e2a5b2bf04557b7e"
-  expected_rows: 21613
-  csv_path: "data/kc_house_data.csv"
+  # "Istanbul Apartment Prices 2026": 24,767 flats for sale, collected from a listing site
+  # between 9 and 14 March 2026 by Enes Ulusoy (Kaggle: brahimenesulusoy/
+  # istanbul-apartment-prices-2026), CC BY-SA 4.0. Downloaded from a GitHub copy that needs
+  # no account, pinned to a commit so the bytes cannot change under us. See docs/DATA.md.
+  url: "https://raw.githubusercontent.com/cengizhankeskin/istanbul-house-price-prediction/65db6c254e725ced2dae0c12a421ce9f13c09a06/istanbul_apartment_prices_2026.csv"
+  sha256: "deae68754935a405101a0c4874ae0de58709ee1564fcd262c56ea4a079e0e998"
+  expected_rows: 24767
+  csv_path: "data/istanbul_apartments_2026.csv"
 
 paths:
   lake_dir: "lake"          # lake/raw, lake/clean, lake/marts
@@ -17,36 +19,36 @@ paths:
   mlflow_dir: "mlruns"
 
 cleaning:
-  min_bedrooms: 1
-  max_bedrooms: 11          # the famous 33-bedroom / 1,620 sqft typo lives above this
-  min_bathrooms: 0.5
-  resale_keep: "last"       # a house sold twice keeps only its latest sale
-  outlier_iqr_multiplier: 3.0   # flagged, not dropped (see docs/architecture.md)
+  # A listing outside these limits is a typing error (a 1 m² flat, a 450-floor building).
+  min_net_sqm: 20
+  max_net_sqm: 600
+  min_net_to_gross: 0.4
+  max_rooms: 12
+  max_total_floors: 70
+  max_building_age: 150
+  max_bathrooms: 10         # more than this is set to "unknown", the listing stays
+  # Price per m² more than 5 times above or below the neighbourhood's median: a missing or
+  # an extra digit, not a price.
+  price_typo_factor: 5
 
 analytics:
-  bargain_ratio: 0.75       # listing is a "bargain" below 75% of its zipcode median price/m2
-  min_zipcode_sales: 30
+  bargain_ratio: 0.7        # a "bargain" asks at most 70% of its neighbourhood's median per m²
+  min_listings: 20          # neighbourhoods with fewer listings have no reliable median
 
 modelling:
   seed: 42
-  n_threads: 2             # per model fit; keeps runs stable on small or shared machines
+  n_threads: 2              # per model fit; keeps runs stable on small or shared machines
   test_fraction: 0.2
   validation_fraction: 0.2  # of the training part, used only to pick the champion
+  cv_folds: 5               # out-of-fold errors that teach the price range
   bootstrap_samples: 1000
-  permutation_repeats: 5
-  comparables: 10           # similar earlier sales behind the comp_* features
-  interval_level: 0.8       # share of sales the price range should contain
-  backtest_warmup_months: 4 # history needed before the first walk-forward fit
-  backtest_freeze: 2014-12-01  # the never-retrained models stop learning here
-  experiment_name: "housing-price"
+  permutation_repeats: 3
+  comparables: 10           # similar listings behind the comp_* features
+  interval_level: 0.8       # share of listings the price range should contain
+  experiment_name: "istanbul-asking-price"
   models:
     ridge:
       alpha: 1.0
-    hist_gradient_boosting:
-      max_iter: 600
-      learning_rate: 0.06
-      max_leaf_nodes: 31
-      l2_regularization: 1.0
     lightgbm:
       n_estimators: 700
       learning_rate: 0.04

@@ -1,8 +1,8 @@
 """Pure, individually testable transformations for the clean layer.
 
-Every function takes a DataFrame and returns ``(new_frame, dropped)`` where
-``dropped`` maps a human-readable reason to the number of rows removed for it.
-None of them mutates its input or touches the filesystem.
+Every filter takes a DataFrame and returns ``(new_frame, dropped)`` where ``dropped``
+maps a human-readable reason to the number of rows removed for it. None of them mutates
+its input or touches the filesystem.
 """
 
 from __future__ import annotations
@@ -10,70 +10,42 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-SQFT_TO_SQM = 0.09290304
-AREA_COLUMNS = ("living", "lot", "above", "basement", "living15", "lot15")
+from housing_pipeline import geo
+from housing_pipeline.config import CleaningConfig
 
 CLEAN_COLUMNS: tuple[str, ...] = (
-    "house_id", "sale_date", "sale_year", "sale_month", "price", "bedrooms", "bathrooms",
-    "sqm_living", "sqm_lot", "sqm_above", "sqm_basement", "sqm_living15", "sqm_lot15",
-    "floors", "waterfront", "view", "condition", "grade", "yr_built", "yr_renovated",
-    "was_renovated", "house_age", "zipcode", "lat", "long", "price_per_sqm", "is_price_outlier",
+    "listing_id", "seller", "district", "neighborhood", "lat", "long", "has_border", "price",
+    "price_per_sqm", "net_sqm", "gross_sqm", "rooms", "halls", "layout", "bathrooms", "floor",
+    "total_floors", "building_age", "in_complex", "facades", "faces_south", "heating",
+    "furnished", "usage", "credit", "deed",
 )  # fmt: skip
+
+RENAMED = {
+    "is_in_complex": "in_complex", "bathroom_count": "bathrooms", "heating_type": "heating",
+    "usage_status": "usage", "credit_eligible": "credit", "deed_status": "deed",
+}  # fmt: skip
+
+#: Floor number for listings that only name the floor.
+NAMED_FLOORS = {
+    "Sub-level 2": -2, "Sub-level 1": -1, "Basement": -1, "Semi-Basement": -1,
+    "Garden Floor": 0, "Ground Floor": 0, "Entrance Floor": 0, "Raised Ground": 1,
+    "21 and Above": 21,
+}  # fmt: skip
+
+#: Two listings that agree on all of these describe the same flat, whoever posted them.
+SAME_FLAT = [
+    "district", "neighborhood", "rooms", "halls", "gross_sqm", "net_sqm", "floor",
+    "total_floors", "building_age",
+]  # fmt: skip
 
 Dropped = dict[str, int]
 
 
-def parse_sale_date(frame: pd.DataFrame) -> tuple[pd.DataFrame, Dropped]:
-    """Turn ``date`` ('20141013T000000') into ``sale_date`` and drop unparseable rows."""
-    out = frame.copy()
-    parsed = pd.to_datetime(out["date"], format="%Y%m%dT%H%M%S", errors="coerce")
-    bad = int(parsed.isna().sum())
-    out["sale_date"] = parsed.astype("datetime64[us]")
-    out = out.loc[parsed.notna()].drop(columns=["date"]).reset_index(drop=True)
-    return out, ({"unparseable sale date": bad} if bad else {})
-
-
-def drop_exact_duplicates(frame: pd.DataFrame) -> tuple[pd.DataFrame, Dropped]:
-    """Remove rows that are identical in every column."""
-    out = frame.drop_duplicates().reset_index(drop=True)
-    removed = len(frame) - len(out)
-    return out, ({"exact duplicate row": removed} if removed else {})
-
-
-def keep_one_sale_per_house(
-    frame: pd.DataFrame, *, keep: str = "last"
-) -> tuple[pd.DataFrame, Dropped]:
-    """Keep one sale per house ``id`` (latest by default).
-
-    The same house sold twice is real data, but leaving both rows in would let a
-    random train/test split put one sale in train and its twin in test.
-    """
-    if keep not in {"first", "last"}:
-        raise ValueError("keep must be 'first' or 'last'")
-    ordered = frame.sort_values(["id", "sale_date"], kind="stable")
-    out = ordered.drop_duplicates(subset="id", keep=keep).sort_index().reset_index(drop=True)
-    removed = len(frame) - len(out)
-    reason = f"earlier sale of a resold house (kept {keep})"
-    return out, ({reason: removed} if removed else {})
-
-
-def drop_invalid_rooms(
-    frame: pd.DataFrame, *, min_bedrooms: int, max_bedrooms: int, min_bathrooms: float
-) -> tuple[pd.DataFrame, Dropped]:
-    """Drop rows whose room counts cannot describe a sold family home.
-
-    Reasons are assigned in order, so a row with two problems is counted once.
-    """
-    too_few_bed = frame["bedrooms"] < min_bedrooms
-    too_many_bed = frame["bedrooms"] > max_bedrooms
-    too_few_bath = frame["bathrooms"] < min_bathrooms
-    dropped: Dropped = {}
+def _drop(frame: pd.DataFrame, reasons: dict[str, pd.Series]) -> tuple[pd.DataFrame, Dropped]:
+    """Remove rows matching any rule; a row that breaks two counts under the first."""
     remaining = pd.Series(True, index=frame.index)
-    for reason, mask in (
-        (f"bedrooms < {min_bedrooms}", too_few_bed),
-        (f"bedrooms > {max_bedrooms}", too_many_bed),
-        (f"bathrooms < {min_bathrooms:g}", too_few_bath),
-    ):
+    dropped: Dropped = {}
+    for reason, mask in reasons.items():
         hit = mask & remaining
         if hit.any():
             dropped[reason] = int(hit.sum())
@@ -81,45 +53,72 @@ def drop_invalid_rooms(
     return frame.loc[remaining].reset_index(drop=True), dropped
 
 
-def iqr_bounds(values: pd.Series, multiplier: float) -> tuple[float, float]:
-    """Tukey fences: ``(Q1 - k*IQR, Q3 + k*IQR)``."""
-    q1, q3 = values.quantile([0.25, 0.75])
-    iqr = q3 - q1
-    return float(q1 - multiplier * iqr), float(q3 + multiplier * iqr)
+def drop_impossible_sizes(
+    frame: pd.DataFrame, rules: CleaningConfig
+) -> tuple[pd.DataFrame, Dropped]:
+    """Remove listings whose numbers cannot describe a flat."""
+    net, gross = frame["net_sqm"], frame["gross_sqm"]
+    return _drop(
+        frame,
+        {
+            f"net area under {rules.min_net_sqm:g} m²": net < rules.min_net_sqm,
+            f"net area over {rules.max_net_sqm:g} m²": net > rules.max_net_sqm,
+            "net area larger than gross area": net > gross,
+            f"net area under {rules.min_net_to_gross:.0%} of gross": (
+                net < rules.min_net_to_gross * gross
+            ),
+            f"more than {rules.max_rooms} rooms": frame["rooms"] > rules.max_rooms,
+            f"building with more than {rules.max_total_floors} floors": (
+                frame["total_floors"] > rules.max_total_floors
+            ),
+            f"building older than {rules.max_building_age} years": (
+                frame["building_age"] > rules.max_building_age
+            ),
+        },
+    )
 
 
-def flag_price_outliers(
-    frame: pd.DataFrame, *, multiplier: float
-) -> tuple[pd.DataFrame, dict[str, float]]:
-    """Add ``is_price_outlier`` using k x IQR fences on price. Rows are kept.
+def drop_price_typos(frame: pd.DataFrame, *, factor: float) -> tuple[pd.DataFrame, Dropped]:
+    """Remove prices with a missing or an extra digit.
 
-    A $3M waterfront house is unusual, not wrong. Deleting it would make the model
-    look better than it is, so the rule only labels rows and the label is used in
-    reporting.
+    The yardstick is the median price per m² of the neighbourhood, so an expensive flat in
+    an expensive neighbourhood is never touched.
     """
-    low, high = iqr_bounds(frame["price"], multiplier)
-    out = frame.copy()
-    out["is_price_outlier"] = (out["price"] < low) | (out["price"] > high)
-    info = {"lower_fence": low, "upper_fence": high, "flagged": int(out["is_price_outlier"].sum())}
-    return out, info
+    per_sqm = frame["price"] / frame["net_sqm"]
+    usual = per_sqm.groupby([frame["district"], frame["neighborhood"]]).transform("median")
+    ratio = per_sqm / usual
+    return _drop(
+        frame,
+        {
+            f"price per m² over {factor:g}x the neighbourhood median": ratio >= factor,
+            f"price per m² under 1/{factor:g} of the neighbourhood median": ratio <= 1 / factor,
+        },
+    )
 
 
-def add_derived_columns(frame: pd.DataFrame) -> pd.DataFrame:
-    """Metric areas, price per m2, calendar parts, age and renovation flag."""
-    out = frame.copy()
-    for name in AREA_COLUMNS:
-        out[f"sqm_{name}"] = (out[f"sqft_{name}"] * SQFT_TO_SQM).astype(float)
-    out = out.drop(columns=[f"sqft_{name}" for name in AREA_COLUMNS])
-    out["price_per_sqm"] = out["price"] / out["sqm_living"]
-    out["sale_year"] = out["sale_date"].dt.year.astype("int64")
-    out["sale_month"] = out["sale_date"].dt.month.astype("int64")
-    # A handful of homes were sold off-plan the year before completion: age 0, not -1.
-    out["house_age"] = np.maximum(out["sale_year"] - out["yr_built"], 0).astype("int64")
-    out["was_renovated"] = (out["yr_renovated"] > 0).astype("int64")
-    return out.rename(columns={"id": "house_id"})
+def drop_repeated_flats(frame: pd.DataFrame) -> tuple[pd.DataFrame, Dropped]:
+    """Keep one listing per flat.
+
+    Owners give the same flat to several estate offices. Left in, one copy could be
+    trained on and the other tested on.
+    """
+    return _drop(frame, {"same flat listed again": frame.duplicated(SAME_FLAT)})
 
 
-def order_clean_columns(frame: pd.DataFrame) -> pd.DataFrame:
-    """Fix the column order of the clean layer and sort rows deterministically."""
-    ordered = frame.loc[:, list(CLEAN_COLUMNS)]
-    return ordered.sort_values(["sale_date", "house_id"], kind="stable").reset_index(drop=True)
+def add_columns(frame: pd.DataFrame, rules: CleaningConfig) -> pd.DataFrame:
+    """Coordinates, price per m², layout, facades; unknown values become missing."""
+    out = frame.rename(columns=RENAMED)
+    out["price"] = out["price"].astype(float)
+    # Listing ids look like 54895-1121: the estate office, then its own running number.
+    out["seller"] = out["listing_id"].str.split("-").str[0]
+    out["price_per_sqm"] = out["price"] / out["net_sqm"]
+    out["layout"] = out["rooms"].astype("str") + "+" + out["halls"].astype("str")
+    out["floor"] = out["floor"].fillna(out["floor_category"].map(NAMED_FLOORS)).astype(float)
+    out["bathrooms"] = out["bathrooms"].where(out["bathrooms"].between(1, rules.max_bathrooms))
+    sides = out["orientation"]
+    out["facades"] = sides.str.count(",").add(1).astype(float)
+    out["faces_south"] = sides.str.contains("South").astype(float).where(sides.notna(), np.nan)
+    for column in ("heating", "furnished", "usage", "credit", "deed"):
+        out[column] = out[column].mask(out[column].isin(["Not Specified", "Unknown"]))
+    out[["lat", "long", "has_border"]] = geo.locate(out)
+    return out.loc[:, list(CLEAN_COLUMNS)]

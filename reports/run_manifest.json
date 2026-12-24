@@ -1,12 +1,11 @@
 {
-  "run_id": "18b59d84cc96",
-  "started_at": "2026-12-23T21:52:10+00:00",
-  "finished_at": "2026-12-23T21:56:04+00:00",
+  "run_id": "4481165685b1",
+  "started_at": "2026-12-24T11:05:57+00:00",
+  "finished_at": "2026-12-24T11:07:55+00:00",
   "stages": [
     "ingest",
     "clean",
     "marts",
-    "features",
     "train"
   ],
   "steps": [
@@ -14,24 +13,24 @@
       "stage": "ingest",
       "step": "read_csv",
       "rows_in": null,
-      "rows_out": 21613,
+      "rows_out": 24767,
       "dropped": {},
-      "seconds": 0.0899,
+      "seconds": 0.1813,
       "details": {
-        "source_sha256": "d0875baa0251b21d4bdc9d2ae940a4fe0bb6009824f23dd0e2a5b2bf04557b7e",
-        "columns": 21
+        "source_sha256": "deae68754935a405101a0c4874ae0de58709ee1564fcd262c56ea4a079e0e998",
+        "columns": 30
       },
       "rows_dropped": null
     },
     {
       "stage": "ingest",
       "step": "validate_raw_schema",
-      "rows_in": 21613,
-      "rows_out": 21613,
+      "rows_in": 24767,
+      "rows_out": 24767,
       "dropped": {},
-      "seconds": 0.0771,
+      "seconds": 0.0461,
       "details": {
-        "checks_run": 42,
+        "checks_run": 46,
         "passed": true
       },
       "rows_dropped": 0
@@ -39,10 +38,10 @@
     {
       "stage": "ingest",
       "step": "write_raw_parquet",
-      "rows_in": 21613,
-      "rows_out": 21613,
+      "rows_in": 24767,
+      "rows_out": 24767,
       "dropped": {},
-      "seconds": 0.0635,
+      "seconds": 0.0561,
       "details": {},
       "rows_dropped": 0
     },
@@ -50,105 +49,89 @@
       "stage": "clean",
       "step": "read_raw_parquet",
       "rows_in": null,
-      "rows_out": 21613,
+      "rows_out": 24767,
       "dropped": {},
-      "seconds": 0.026,
+      "seconds": 0.0343,
       "details": {},
       "rows_dropped": null
     },
     {
       "stage": "clean",
       "step": "validate_raw_schema",
-      "rows_in": 21613,
-      "rows_out": 21613,
+      "rows_in": 24767,
+      "rows_out": 24767,
       "dropped": {},
-      "seconds": 0.029,
+      "seconds": 0.0192,
       "details": {
-        "checks_run": 42,
+        "checks_run": 46,
         "passed": true
       },
       "rows_dropped": 0
     },
     {
       "stage": "clean",
-      "step": "parse_sale_date",
-      "rows_in": 21613,
-      "rows_out": 21613,
-      "dropped": {},
-      "seconds": 0.0128,
-      "details": {},
-      "rows_dropped": 0
-    },
-    {
-      "stage": "clean",
-      "step": "drop_exact_duplicates",
-      "rows_in": 21613,
-      "rows_out": 21613,
-      "dropped": {},
-      "seconds": 0.0191,
-      "details": {},
-      "rows_dropped": 0
-    },
-    {
-      "stage": "clean",
-      "step": "keep_one_sale_per_house",
-      "rows_in": 21613,
-      "rows_out": 21436,
+      "step": "drop_impossible_sizes",
+      "rows_in": 24767,
+      "rows_out": 24718,
       "dropped": {
-        "earlier sale of a resold house (kept last)": 177
+        "net area under 20 m\u00b2": 7,
+        "net area over 600 m\u00b2": 7,
+        "net area larger than gross area": 2,
+        "net area under 40% of gross": 21,
+        "more than 12 rooms": 5,
+        "building with more than 70 floors": 3,
+        "building older than 150 years": 4
       },
-      "seconds": 0.0357,
+      "seconds": 0.0195,
       "details": {},
-      "rows_dropped": 177
+      "rows_dropped": 49
     },
     {
       "stage": "clean",
-      "step": "drop_invalid_rooms",
-      "rows_in": 21436,
-      "rows_out": 21419,
+      "step": "drop_price_typos",
+      "rows_in": 24718,
+      "rows_out": 24679,
       "dropped": {
-        "bedrooms < 1": 13,
-        "bedrooms > 11": 1,
-        "bathrooms < 0.5": 3
+        "price per m\u00b2 over 5x the neighbourhood median": 21,
+        "price per m\u00b2 under 1/5 of the neighbourhood median": 18
       },
-      "seconds": 0.0054,
+      "seconds": 0.0184,
       "details": {},
-      "rows_dropped": 17
+      "rows_dropped": 39
     },
     {
       "stage": "clean",
-      "step": "flag_price_outliers",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "step": "drop_repeated_flats",
+      "rows_in": 24679,
+      "rows_out": 23698,
+      "dropped": {
+        "same flat listed again": 981
+      },
+      "seconds": 0.0135,
+      "details": {},
+      "rows_dropped": 981
+    },
+    {
+      "stage": "clean",
+      "step": "add_columns",
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 0.0098,
+      "seconds": 0.0684,
       "details": {
-        "lower_fence": -635200.0,
-        "upper_fence": 1605150.0,
-        "flagged": 422,
-        "iqr_multiplier": 3.0
+        "placed_at_district_centre": 281
       },
-      "rows_dropped": 0
-    },
-    {
-      "stage": "clean",
-      "step": "add_derived_columns",
-      "rows_in": 21419,
-      "rows_out": 21419,
-      "dropped": {},
-      "seconds": 0.0374,
-      "details": {},
       "rows_dropped": 0
     },
     {
       "stage": "clean",
       "step": "validate_clean_schema",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 0.0341,
+      "seconds": 0.0219,
       "details": {
-        "checks_run": 53,
+        "checks_run": 43,
         "passed": true
       },
       "rows_dropped": 0
@@ -156,60 +139,72 @@
     {
       "stage": "clean",
       "step": "write_clean_parquet",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 0.0814,
+      "seconds": 0.0329,
       "details": {},
       "rows_dropped": 0
     },
     {
       "stage": "marts",
-      "step": "zipcode_price_per_sqm",
-      "rows_in": 21419,
-      "rows_out": 70,
+      "step": "district_price_per_sqm",
+      "rows_in": 23698,
+      "rows_out": 38,
       "dropped": {},
-      "seconds": 0.0475,
+      "seconds": 0.027,
       "details": {
         "aggregation": true
       },
-      "rows_dropped": 21349
+      "rows_dropped": 23660
     },
     {
       "stage": "marts",
-      "step": "monthly_seasonality",
-      "rows_in": 21419,
-      "rows_out": 13,
+      "step": "neighbourhood_price_per_sqm",
+      "rows_in": 23698,
+      "rows_out": 740,
       "dropped": {},
-      "seconds": 0.0247,
+      "seconds": 0.0252,
       "details": {
         "aggregation": true
       },
-      "rows_dropped": 21406
+      "rows_dropped": 22958
+    },
+    {
+      "stage": "marts",
+      "step": "age_premium",
+      "rows_in": 23698,
+      "rows_out": 6,
+      "dropped": {},
+      "seconds": 0.0166,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 23692
+    },
+    {
+      "stage": "marts",
+      "step": "layout_price",
+      "rows_in": 23698,
+      "rows_out": 15,
+      "dropped": {},
+      "seconds": 0.0135,
+      "details": {
+        "aggregation": true
+      },
+      "rows_dropped": 23683
     },
     {
       "stage": "marts",
       "step": "bargain_listings",
-      "rows_in": 21419,
-      "rows_out": 1710,
+      "rows_in": 23698,
+      "rows_out": 2700,
       "dropped": {},
-      "seconds": 0.07,
+      "seconds": 0.027,
       "details": {
         "aggregation": true
       },
-      "rows_dropped": 19709
-    },
-    {
-      "stage": "marts",
-      "step": "grade_vs_price",
-      "rows_in": 21419,
-      "rows_out": 11,
-      "dropped": {},
-      "seconds": 0.0268,
-      "details": {
-        "aggregation": true
-      },
-      "rows_dropped": 21408
+      "rows_dropped": 20998
     },
     {
       "stage": "marts",
@@ -217,9 +212,9 @@
       "rows_in": null,
       "rows_out": null,
       "dropped": {},
-      "seconds": 0.0424,
+      "seconds": 0.021,
       "details": {
-        "marts": 4,
+        "marts": 5,
         "passed": true
       },
       "rows_dropped": null
@@ -230,78 +225,56 @@
       "rows_in": null,
       "rows_out": null,
       "dropped": {},
-      "seconds": 1.447,
+      "seconds": 0.7906,
       "details": {
         "figures": [
           "analytics_price_map.png",
-          "analytics_zipcode_extremes.png",
-          "analytics_seasonality.png",
-          "analytics_grade_vs_price.png"
+          "analytics_districts.png",
+          "analytics_age_premium.png",
+          "analytics_layouts.png"
         ]
       },
       "rows_dropped": null
     },
     {
-      "stage": "features",
-      "step": "add_comparable_sales",
-      "rows_in": 21419,
-      "rows_out": 21419,
-      "dropped": {},
-      "seconds": 9.0709,
-      "details": {
-        "comparables": 10,
-        "rows_without_history": 67
-      },
-      "rows_dropped": 0
-    },
-    {
-      "stage": "features",
-      "step": "validate_features_schema",
-      "rows_in": 21419,
-      "rows_out": 21419,
-      "dropped": {},
-      "seconds": 0.5985,
-      "details": {
-        "checks_run": 13,
-        "passed": true
-      },
-      "rows_dropped": 0
-    },
-    {
-      "stage": "features",
-      "step": "write_features_parquet",
-      "rows_in": 21419,
-      "rows_out": 21419,
-      "dropped": {},
-      "seconds": 0.056,
-      "details": {},
-      "rows_dropped": 0
-    },
-    {
       "stage": "train",
-      "step": "evaluate_time_split",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "step": "evaluate_office_split",
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 72.6493,
+      "seconds": 21.3251,
       "details": {
-        "train_rows": 17090,
-        "test_rows": 4329,
-        "models": 9
+        "train_rows": 19134,
+        "test_rows": 4564,
+        "models": 8
       },
       "rows_dropped": 0
     },
     {
       "stage": "train",
       "step": "evaluate_random_split",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 48.7582,
+      "seconds": 22.3486,
       "details": {
-        "train_rows": 17135,
-        "test_rows": 4284,
-        "models": 9
+        "train_rows": 18958,
+        "test_rows": 4740,
+        "models": 8
+      },
+      "rows_dropped": 0
+    },
+    {
+      "stage": "train",
+      "step": "evaluate_neighbourhood_split",
+      "rows_in": 23698,
+      "rows_out": 23698,
+      "dropped": {},
+      "seconds": 21.5427,
+      "details": {
+        "train_rows": 18722,
+        "test_rows": 4976,
+        "models": 8
       },
       "rows_dropped": 0
     },
@@ -311,43 +284,33 @@
       "rows_in": null,
       "rows_out": null,
       "dropped": {},
-      "seconds": 31.7957,
+      "seconds": 9.3407,
       "details": {
-        "champion": "blend"
+        "champion": "xgboost"
       },
       "rows_dropped": null
     },
     {
       "stage": "train",
-      "step": "backtest",
-      "rows_in": 21419,
-      "rows_out": 13422,
-      "dropped": {},
-      "seconds": 48.2199,
-      "details": {},
-      "rows_dropped": 7997
-    },
-    {
-      "stage": "train",
       "step": "price_range",
-      "rows_in": null,
+      "rows_in": 23698,
       "rows_out": null,
       "dropped": {},
-      "seconds": 1.9061,
+      "seconds": 32.9895,
       "details": {
-        "test_coverage": 0.7830907830907831
+        "test_coverage": 0.8039000876424189
       },
       "rows_dropped": null
     },
     {
       "stage": "train",
       "step": "refit_and_save_model",
-      "rows_in": 21419,
-      "rows_out": 21419,
+      "rows_in": 23698,
+      "rows_out": 23698,
       "dropped": {},
-      "seconds": 4.7939,
+      "seconds": 3.1618,
       "details": {
-        "model_version": "blend-0.2.0-c8e72abf"
+        "model_version": "xgboost-0.3.0-90c569b0"
       },
       "rows_dropped": 0
     },
@@ -357,57 +320,57 @@
       "rows_in": null,
       "rows_out": null,
       "dropped": {},
-      "seconds": 1.268,
+      "seconds": 0.7494,
       "details": {
         "figures": [
           "model_comparison.png",
           "model_split_comparison.png",
           "model_residuals_by_band.png",
-          "model_permutation_importance.png",
-          "backtest_bias.png"
+          "model_error_by_district.png",
+          "model_permutation_importance.png"
         ],
-        "mlflow_runs": 18
+        "mlflow_runs": 24
       },
       "rows_dropped": null
     }
   ],
   "outputs": {
-    "raw.house_sales": {
-      "path": "lake/raw/house_sales.parquet",
-      "rows": 21613
+    "raw.listings": {
+      "path": "lake/raw/listings.parquet",
+      "rows": 24767
     },
-    "clean.house_sales": {
-      "path": "lake/clean/house_sales.parquet",
-      "rows": 21419
+    "clean.listings": {
+      "path": "lake/clean/listings.parquet",
+      "rows": 23698
     },
-    "marts.zipcode_price_per_sqm": {
-      "path": "lake/marts/zipcode_price_per_sqm.parquet",
-      "rows": 70
+    "marts.district_price_per_sqm": {
+      "path": "lake/marts/district_price_per_sqm.parquet",
+      "rows": 38
     },
-    "marts.monthly_seasonality": {
-      "path": "lake/marts/monthly_seasonality.parquet",
-      "rows": 13
+    "marts.neighbourhood_price_per_sqm": {
+      "path": "lake/marts/neighbourhood_price_per_sqm.parquet",
+      "rows": 740
+    },
+    "marts.age_premium": {
+      "path": "lake/marts/age_premium.parquet",
+      "rows": 6
+    },
+    "marts.layout_price": {
+      "path": "lake/marts/layout_price.parquet",
+      "rows": 15
     },
     "marts.bargain_listings": {
       "path": "lake/marts/bargain_listings.parquet",
-      "rows": 1710
-    },
-    "marts.grade_vs_price": {
-      "path": "lake/marts/grade_vs_price.parquet",
-      "rows": 11
-    },
-    "features.house_sales": {
-      "path": "lake/features/house_sales.parquet",
-      "rows": 21419
+      "rows": 2700
     },
     "model": {
       "path": "models/price_model.joblib",
-      "rows": 21419
+      "rows": 23698
     }
   },
   "environment": {
     "python": "3.13.18",
     "platform": "Linux"
   },
-  "total_seconds": 221.2961
+  "total_seconds": 112.8903
 }

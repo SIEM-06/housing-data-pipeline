@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "housing-pipeline"
-version = "0.2.0"
-description = "One-command data + ML pipeline: raw house sales -> validated Parquet lake -> DuckDB marts -> price model -> authenticated API."
+version = "0.3.0"
+description = "One-command data + ML pipeline: Istanbul flat listings -> validated Parquet lake -> DuckDB marts -> price model -> authenticated API."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -34,6 +34,7 @@ dependencies = [
   "matplotlib>=3.11",
   "structlog>=26.1",
   "joblib>=1.5",
+  "scipy>=1.17",
   "threadpoolctl>=3.6",
 ]
 
@@ -45,6 +46,7 @@ dev = [
   "ruff>=0.17",
 ]
 spark = ["pyspark>=4.3"]
+geo = ["shapely>=2.1"]   # only to rebuild the neighbourhood borders
 slides = ["python-pptx>=1.0"]
 
 [project.scripts]
@@ -59,6 +61,7 @@ target-version = "py311"
 extend-exclude = ["notebooks"]
 
 [tool.ruff.lint]
+allowed-confusables = ["ı"]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.flake8-bugbear]

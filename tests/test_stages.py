@@ -22,10 +22,10 @@ def test_ingest_writes_raw_layer_unchanged(
     raw = pd.read_parquet(project.raw_path)
     assert result.passed
     assert len(raw) == len(raw_frame)
-    assert raw["id"].dtype == "str" and raw["zipcode"].dtype == "str"
+    assert raw["listing_id"].dtype == "str" and raw["district"].dtype == "str"
     assert raw["price"].sum() == pytest.approx(raw_frame["price"].sum())
-    assert manifest.outputs["raw.house_sales"]["rows"] == len(raw_frame)
-    assert manifest.outputs["raw.house_sales"]["path"] == "lake/raw/house_sales.parquet"
+    assert manifest.outputs["raw.listings"]["rows"] == len(raw_frame)
+    assert manifest.outputs["raw.listings"]["path"] == "lake/raw/listings.parquet"
 
 
 def test_ingest_fails_without_source(project: PipelineConfig, manifest: RunManifest) -> None:
@@ -56,20 +56,18 @@ def test_clean_drops_exactly_the_planted_dirt(
     clean = pd.read_parquet(project.clean_path)
 
     steps = {s.step: s for s in manifest.steps if s.stage == "clean"}
-    assert steps["keep_one_sale_per_house"].rows_dropped == 2
-    assert steps["drop_invalid_rooms"].dropped == {
-        "bedrooms < 1": 1,
-        "bedrooms > 11": 1,
-        "bathrooms < 0.5": 1,
+    assert steps["drop_impossible_sizes"].dropped == {
+        "net area under 20 m²": 1,
+        "more than 12 rooms": 1,
+        "building with more than 70 floors": 1,
     }
-    assert len(clean) == len(raw_frame) - 5
+    assert sum(steps["drop_price_typos"].dropped.values()) == 2
+    assert steps["drop_repeated_flats"].rows_dropped == 1
+    assert len(clean) == len(raw_frame) - 6
     assert tuple(clean.columns) == CLEAN_COLUMNS
-    assert clean["house_id"].is_unique
+    assert clean["listing_id"].is_unique
     assert out["raw"].passed and out["clean"].passed
-
-    # The resold houses keep their later, higher-priced sale.
-    resold = clean[clean["house_id"].isin(["1000000003", "1000000004"])]
-    assert (resold["sale_date"] == pd.Timestamp("2015-05-20")).all()
+    assert "99999-1" not in set(clean["listing_id"])  # the second office's copy
 
     # Row counts chain: every step starts where the previous one ended.
     chain = [s for s in manifest.steps if s.stage == "clean" and s.rows_in is not None]
@@ -88,4 +86,4 @@ def test_data_stages_are_idempotent(project: PipelineConfig) -> None:
     second_hash, second = run_once()
     pd.testing.assert_frame_equal(first, second)
     assert first_hash == second_hash
-    assert sorted(p.name for p in project.clean_path.parent.iterdir()) == ["house_sales.parquet"]
+    assert sorted(p.name for p in project.clean_path.parent.iterdir()) == ["listings.parquet"]

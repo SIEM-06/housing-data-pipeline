@@ -1,0 +1,12 @@
+{
+  "district": "Kadıköy",
+  "neighborhood": "Göztepe",
+  "net_sqm": 95,
+  "gross_sqm": 115,
+  "rooms": 2,
+  "halls": 1,
+  "bathrooms": 1,
+  "floor": 3,
+  "total_floors": 8,
+  "building_age": 5
+}

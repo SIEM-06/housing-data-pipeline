@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import API_KEY_ENV, MODEL_PATH_ENV, create_app
 from housing_pipeline import __version__
-from housing_pipeline.serving import HouseFeatures, PredictionService
+from housing_pipeline.serving import FlatFeatures, PredictionService
 
 KEY = "test-key-123"
 HEADERS = {"X-API-Key": KEY}
-HOUSE = {
-    "sqm_living": 180, "sqm_lot": 520, "sqm_basement": 40, "bedrooms": 3, "bathrooms": 2.25,
-    "floors": 2, "waterfront": False, "view": 0, "condition": 3, "grade": 8, "yr_built": 1995,
-    "yr_renovated": 0, "zipcode": "98052", "lat": 47.68, "long": -122.12,
+FLAT = {
+    "district": "Kadıköy", "neighborhood": "Göztepe", "net_sqm": 95, "gross_sqm": 115, "rooms": 2,
+    "halls": 1, "floor": 3, "total_floors": 8, "building_age": 5,
 }  # fmt: skip
 
 
@@ -47,7 +47,7 @@ def test_health_reports_model_version(client: TestClient, service: PredictionSer
 def test_predict_returns_price_range_and_version(
     client: TestClient, service: PredictionService
 ) -> None:
-    response = client.post("/predict", json=HOUSE, headers=HEADERS)
+    response = client.post("/predict", json=FLAT, headers=HEADERS)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["model_version"] == service.version
@@ -55,41 +55,62 @@ def test_predict_returns_price_range_and_version(
     assert body["predicted_price"] > 10_000
     assert body["warnings"] == []
     assert "Not a guarantee" in body["range_note"]
+    assert body["place"] == "Göztepe, Kadıköy"
+    assert body["price_per_sqm"] == pytest.approx(body["predicted_price"] / 95, abs=200)
     comps = body["comparables"]
     assert len(comps) == 5
-    assert all(c["sale_date"] < service.metadata["priced_as_of"] for c in comps)
+    assert not {"listing_id", "seller"} & set(comps[0])  # nobody is identified
 
 
-def test_predict_warns_when_no_known_sale_is_near(client: TestClient) -> None:
-    remote = HOUSE | {"lat": 47.2, "long": -121.4}
-    body = client.post("/predict", json=remote, headers=HEADERS).json()
-    assert any("km away" in w for w in body["warnings"])
+def test_places_are_found_whatever_the_spelling(client: TestClient) -> None:
+    ascii_names = FLAT | {"district": "KADIKOY", "neighborhood": "goztepe mahallesi"}
+    first = client.post("/predict", json=FLAT, headers=HEADERS).json()
+    assert client.post("/predict", json=ascii_names, headers=HEADERS).json() == first
 
 
-def test_sales_endpoint_returns_equal_length_columns(
-    client: TestClient, service: PredictionService
-) -> None:
-    body = client.get("/sales").json()
-    n = service.metadata["trained_rows"]
-    assert {len(body[c]) for c in ("lat", "long", "price_per_sqm", "zip")} == {n}
-    assert max(body["zip"]) == len(body["zipcodes"]) - 1
+def test_thin_and_unknown_neighbourhoods_come_with_a_warning(client: TestClient) -> None:
+    thin = client.post("/predict", json=FLAT | {"neighborhood": "Caferağa"}, headers=HEADERS)
+    assert "only 0 listings were seen in" in thin.json()["warnings"][0]
+    unknown = client.post("/predict", json=FLAT | {"neighborhood": "Yok"}, headers=HEADERS)
+    assert unknown.status_code == 200
+    assert "not a known neighbourhood of Kadıköy" in unknown.json()["warnings"][0]
+
+
+def test_unknown_district_is_refused_with_the_known_ones(client: TestClient) -> None:
+    response = client.post("/predict", json=FLAT | {"district": "Ankara"}, headers=HEADERS)
+    assert response.status_code == 422
+    assert "Esenyurt" in response.json()["detail"]
+
+
+def test_map_holds_every_neighbourhood_once(client: TestClient, clean_frame) -> None:
+    body = client.get("/neighbourhoods").json()
+    assert body["type"] == "FeatureCollection" and "OpenStreetMap" in body["attribution"]
+    places = [f["properties"] for f in body["features"]] + body["without_border"]
+    names = {(p["district"], p["neighborhood"]) for p in places}
+    assert len(names) == len(places)
+    assert ("Kadıköy", "Uydurma") in {
+        (p["district"], p["neighborhood"]) for p in body["without_border"]
+    }
+    assert sum(p["listings"] for p in places) == len(clean_frame)
 
 
 def test_predict_is_deterministic(client: TestClient) -> None:
-    first = client.post("/predict", json=HOUSE, headers=HEADERS).json()
-    second = client.post("/predict", json=HOUSE, headers=HEADERS).json()
+    first = client.post("/predict", json=FLAT, headers=HEADERS).json()
+    second = client.post("/predict", json=FLAT, headers=HEADERS).json()
     assert first == second
 
 
-def test_bigger_house_costs_more(client: TestClient) -> None:
-    small = client.post("/predict", json=HOUSE | {"sqm_living": 90}, headers=HEADERS).json()
-    large = client.post("/predict", json=HOUSE | {"sqm_living": 300}, headers=HEADERS).json()
+def test_bigger_flat_costs_more(client: TestClient) -> None:
+    small = client.post("/predict", json=FLAT | {"net_sqm": 60}, headers=HEADERS).json()
+    large = client.post(
+        "/predict", json=FLAT | {"net_sqm": 150, "gross_sqm": 180}, headers=HEADERS
+    ).json()
     assert large["predicted_price"] > small["predicted_price"]
 
 
 @pytest.mark.parametrize("headers", [{}, {"X-API-Key": "wrong"}, {"X-API-Key": ""}])
 def test_predict_rejects_missing_or_wrong_key(client: TestClient, headers: dict) -> None:
-    response = client.post("/predict", json=HOUSE, headers=headers)
+    response = client.post("/predict", json=FLAT, headers=headers)
     assert response.status_code == 401
     assert response.json() == {"detail": "Missing or invalid API key"}
     assert KEY not in response.text
@@ -103,33 +124,28 @@ def test_auth_is_checked_before_the_body(client: TestClient) -> None:
 @pytest.mark.parametrize(
     ("change", "field"),
     [
-        ({"bedrooms": 33}, "bedrooms"),
-        ({"sqm_living": -5}, "sqm_living"),
-        ({"zipcode": "ABCDE"}, "zipcode"),
-        ({"lat": 12.0}, "lat"),
-        ({"grade": 99}, "grade"),
+        ({"rooms": 114}, "rooms"),
+        ({"net_sqm": -5}, "net_sqm"),
+        ({"heating": "Dragon"}, "heating"),
+        ({"building_age": 400}, "building_age"),
         ({"unknown_field": 1}, "unknown_field"),
     ],
 )
 def test_predict_validates_input(client: TestClient, change: dict, field: str) -> None:
-    response = client.post("/predict", json=HOUSE | change, headers=HEADERS)
+    response = client.post("/predict", json=FLAT | change, headers=HEADERS)
     assert response.status_code == 422
     assert any(field in error["loc"] for error in response.json()["detail"])
 
 
-def test_predict_rejects_missing_field_and_inconsistent_house(client: TestClient) -> None:
-    missing = {k: v for k, v in HOUSE.items() if k != "grade"}
+def test_predict_rejects_missing_field_and_inconsistent_flat(client: TestClient) -> None:
+    missing = {k: v for k, v in FLAT.items() if k != "building_age"}
     assert client.post("/predict", json=missing, headers=HEADERS).status_code == 422
-    basement = HOUSE | {"sqm_basement": 500}
-    response = client.post("/predict", json=basement, headers=HEADERS)
-    assert response.status_code == 422
-    assert "sqm_basement must be smaller" in response.text
-
-
-def test_unknown_zipcode_is_answered_with_a_warning(client: TestClient) -> None:
-    response = client.post("/predict", json=HOUSE | {"zipcode": "98999"}, headers=HEADERS)
-    assert response.status_code == 200
-    assert "98999" in response.json()["warnings"][0]
+    for change, text in (
+        ({"gross_sqm": 80}, "gross_sqm cannot be smaller"),
+        ({"floor": 12}, "floor cannot be above"),
+    ):
+        response = client.post("/predict", json=FLAT | change, headers=HEADERS)
+        assert response.status_code == 422 and text in response.text
 
 
 def test_server_without_configured_key_fails_closed(
@@ -139,7 +155,7 @@ def test_server_without_configured_key_fails_closed(
     with TestClient(create_app(service)) as client:
         assert client.get("/health").json()["auth_configured"] is False
         for headers in ({}, {"X-API-Key": ""}, {"X-API-Key": "anything"}):
-            assert client.post("/predict", json=HOUSE, headers=headers).status_code == 503
+            assert client.post("/predict", json=FLAT, headers=headers).status_code == 503
 
 
 def test_server_without_model_reports_unhealthy(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -149,7 +165,7 @@ def test_server_without_model_reports_unhealthy(monkeypatch: pytest.MonkeyPatch,
         health = client.get("/health")
         assert health.status_code == 503
         assert health.json()["status"] == "model_not_loaded"
-        assert client.post("/predict", json=HOUSE, headers=HEADERS).status_code == 503
+        assert client.post("/predict", json=FLAT, headers=HEADERS).status_code == 503
 
 
 def test_app_loads_model_from_env_path(built_project, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,21 +174,24 @@ def test_app_loads_model_from_env_path(built_project, monkeypatch: pytest.Monkey
     monkeypatch.setenv(MODEL_PATH_ENV, str(config.model_path))
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 200
-        assert client.post("/predict", json=HOUSE, headers=HEADERS).status_code == 200
+        assert client.post("/predict", json=FLAT, headers=HEADERS).status_code == 200
 
 
 def test_index_page_is_served(client: TestClient) -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "Estimate price" in response.text and "/sales" in response.text
+    assert "Estimate price" in response.text and "/neighbourhoods" in response.text
 
 
-def test_request_frame_derives_model_features(service: PredictionService) -> None:
-    frame = service.to_frame(HouseFeatures(**HOUSE | {"yr_renovated": 2005}))
-    row = frame.iloc[0]
-    assert set(service.metadata["features"]) <= set(frame.columns)
-    assert row["sqm_above"] == 140
-    assert row["sqm_living15"] == 180 and row["sqm_lot15"] == 520
-    assert row["was_renovated"] == 1
-    assert row["house_age"] == service.metadata["reference_year"] - 1995
+def test_request_frame_fills_in_what_was_not_said(service: PredictionService) -> None:
+    flat = FlatFeatures(district="Kadıköy", neighborhood="Göztepe", net_sqm=100, rooms=2,
+                        building_age=5)  # fmt: skip
+    place, warning = service.find_place("Kadıköy", "Göztepe")
+    row = service.to_frame(flat, place).iloc[0]
+    assert warning is None
+    assert list(row.index) == service.metadata["features"]
+    assert row["gross_sqm"] == 118
+    assert np.isnan(row["floor"]) and np.isnan(row["facades"])
+    assert row["deed"] == "Condominium Title"
+    assert row["lat"] == pytest.approx(40.98, abs=0.03)

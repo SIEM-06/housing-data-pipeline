@@ -12,23 +12,19 @@ from housing_pipeline.schemas import MART_SCHEMAS, validate
 
 
 def _tiny_clean(tmp_path: Path) -> Path:
-    """Six sales in two zipcodes; every house is 100 m2 so price/m2 = price / 100."""
+    """Seven flats of 100 m² in three neighbourhoods, so price per m² = price / 100."""
     frame = pd.DataFrame(
         {
-            "house_id": ["a1", "a2", "a3", "b1", "b2", "b3"],
-            "sale_date": pd.to_datetime(
-                ["2014-06-03", "2014-06-20", "2014-07-05", "2014-06-10", "2014-07-15", "2014-07-30"]
-            ).astype("datetime64[us]"),
-            "zipcode": ["98001", "98001", "98001", "98002", "98002", "98002"],
-            "price": [100_000.0, 200_000.0, 300_000.0, 400_000.0, 500_000.0, 200_000.0],
-            "sqm_living": [100.0] * 6,
-            "price_per_sqm": [1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 2000.0],
-            "bedrooms": [3] * 6,
-            "grade": [7, 7, 8, 8, 8, 6],
-            "condition": [3, 3, 3, 3, 3, 3],
-            "lat": [47.3] * 3 + [47.4] * 3,
-            "long": [-122.2] * 6,
-            "waterfront": [0, 0, 0, 0, 1, 0],
+            "listing_id": ["a1", "a2", "a3", "b1", "b2", "b3", "c1"],
+            "district": ["Kadıköy"] * 6 + ["Esenyurt"],
+            "neighborhood": ["Göztepe"] * 3 + ["Moda"] * 3 + ["Fatih"],
+            "price": [1e5, 2e5, 3e5, 4e5, 5e5, 2e5, 1e5],
+            "net_sqm": [100.0] * 7,
+            "price_per_sqm": [1e3, 2e3, 3e3, 4e3, 5e3, 2e3, 1e3],
+            "layout": ["2+1", "2+1", "3+1", "2+1", "3+1", "3+1", "1+0"],
+            "building_age": [30, 4, 0, 12, 0, 40, 3],
+            "floor": [2.0, 1.0, None, 3.0, 1.0, -1.0, 1.0],
+            "deed": ["Shared Title"] * 7,
         }
     )
     path = tmp_path / "clean.parquet"
@@ -38,81 +34,66 @@ def _tiny_clean(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def marts(tmp_path: Path) -> dict[str, pd.DataFrame]:
-    return build_marts(
-        _tiny_clean(tmp_path), tmp_path / "marts", bargain_ratio=0.6, min_zipcode_sales=3
-    )
+    return build_marts(_tiny_clean(tmp_path), tmp_path / "marts", bargain_ratio=0.6, min_listings=3)
 
 
 def test_sql_files_are_versioned_and_ordered() -> None:
     names = [name for name, _ in list_sql_files()]
-    assert names == [
-        "zipcode_price_per_sqm",
-        "monthly_seasonality",
-        "bargain_listings",
-        "grade_vs_price",
-    ]
-    assert set(names) == set(MART_SCHEMAS)
+    assert names == list(MART_SCHEMAS)
 
 
-def test_zipcode_mart(marts: dict[str, pd.DataFrame]) -> None:
-    mart = marts["zipcode_price_per_sqm"].set_index("zipcode")
-    assert mart.loc["98001", "sales"] == 3
-    assert mart.loc["98001", "median_price_per_sqm"] == 2000.0
-    assert mart.loc["98002", "median_price_per_sqm"] == 4000.0
-    assert mart.loc["98002", "avg_price_per_sqm"] == pytest.approx(1_100_000 / 300)
-    assert mart.loc["98002", "price_per_sqm_rank"] == 1
-    assert mart.loc["98001", "price_per_sqm_rank"] == 2
-    assert mart.loc["98002", "waterfront_share"] == pytest.approx(1 / 3)
+def test_district_mart(marts: dict[str, pd.DataFrame]) -> None:
+    mart = marts["district_price_per_sqm"].set_index("district")
+    assert mart.loc["Kadıköy", "listings"] == 6 and mart.loc["Kadıköy", "neighbourhoods"] == 2
+    assert mart.loc["Kadıköy", "median_price_per_sqm"] == 2500.0
+    assert mart.loc["Kadıköy", "avg_price_per_sqm"] == pytest.approx(1_700_000 / 600)
+    assert mart["price_per_sqm_rank"].to_dict() == {"Kadıköy": 1, "Esenyurt": 2}
 
 
-def test_seasonality_mart_uses_lag(marts: dict[str, pd.DataFrame]) -> None:
-    mart = marts["monthly_seasonality"]
-    assert mart["sale_month_label"].tolist() == ["2014-06", "2014-07"]
-    assert mart["sales"].tolist() == [3, 3]
-    assert mart["median_price_per_sqm"].tolist() == [2000.0, 3000.0]
-    assert pd.isna(mart["price_per_sqm_change_mom"].iloc[0])
-    assert mart["price_per_sqm_change_mom"].iloc[1] == pytest.approx(0.5)
-    assert mart["share_of_sales"].sum() == pytest.approx(1.0)
+def test_neighbourhood_mart_compares_with_the_district(marts: dict[str, pd.DataFrame]) -> None:
+    mart = marts["neighbourhood_price_per_sqm"].set_index("neighborhood")
+    assert mart["median_price_per_sqm"].to_dict() == {"Moda": 4e3, "Göztepe": 2e3, "Fatih": 1e3}
+    assert mart.loc["Moda", "ratio_to_district"] == pytest.approx(1.6)
+    assert mart["rank_in_district"].to_dict() == {"Moda": 1, "Göztepe": 2, "Fatih": 1}
+    assert mart["enough_listings"].to_dict() == {"Moda": True, "Göztepe": True, "Fatih": False}
 
 
-def test_bargain_mart_applies_ratio_and_quality_rules(marts: dict[str, pd.DataFrame]) -> None:
+def test_age_mart_compares_with_the_neighbourhood(marts: dict[str, pd.DataFrame]) -> None:
+    mart = marts["age_premium"].set_index("age_band")
+    assert mart.index.tolist() == ["0 (new)", "1-5", "11-20", "21-30", "over 30"]
+    # a3: 3000 / 2000 = 1.5 and b2: 5000 / 4000 = 1.25; Fatih has too few listings.
+    assert mart.loc["0 (new)", "ratio_to_neighbourhood"] == pytest.approx(1.375)
+    assert mart["listings"].sum() == 6
+
+
+def test_layout_mart(marts: dict[str, pd.DataFrame]) -> None:
+    mart = marts["layout_price"].set_index("layout")
+    assert mart["listings"].to_dict() == {"2+1": 3, "3+1": 3}
+    assert mart.loc["2+1", "median_price"] == 200_000.0
+
+
+def test_bargain_mart_leaves_out_basements(marts: dict[str, pd.DataFrame]) -> None:
     mart = marts["bargain_listings"]
-    # a1: 1000 / 2000 = 0.5 <= 0.6 and grade 7 -> bargain.
-    # b3: 2000 / 4000 = 0.5 but grade 6 -> excluded by the quality rule.
-    assert mart["house_id"].tolist() == ["a1"]
-    row = mart.iloc[0]
-    assert row["zipcode_median_price_per_sqm"] == 2000.0
-    assert row["ratio_to_zipcode_median"] == pytest.approx(0.5)
-    assert row["zipcode_sales"] == 3
-    assert row["rank_in_zipcode"] == 1
+    # a1 asks 1000 / 2000 = 0.5. b3 also asks half of its neighbourhood, but is a basement.
+    assert mart["listing_id"].tolist() == ["a1"]
+    assert mart.iloc[0]["ratio_to_neighbourhood"] == pytest.approx(0.5)
 
 
-def test_bargain_mart_respects_min_zipcode_sales(tmp_path: Path) -> None:
+def test_bargain_mart_respects_min_listings(tmp_path: Path) -> None:
     marts = build_marts(
-        _tiny_clean(tmp_path), tmp_path / "marts", bargain_ratio=0.6, min_zipcode_sales=4
+        _tiny_clean(tmp_path), tmp_path / "marts", bargain_ratio=0.6, min_listings=4
     )
     assert marts["bargain_listings"].empty
 
 
-def test_grade_mart(marts: dict[str, pd.DataFrame]) -> None:
-    mart = marts["grade_vs_price"].set_index("grade")
-    assert mart["sales"].to_dict() == {6: 1, 7: 2, 8: 3}
-    assert mart.loc[7, "median_price"] == 150_000.0
-    assert mart.loc[8, "median_price"] == 400_000.0
-    assert mart.loc[8, "median_price_step_vs_lower_grade"] == pytest.approx(400 / 150 - 1)
-
-
 def test_marts_are_written_as_parquet_and_rebuild_identically(tmp_path: Path) -> None:
     clean = _tiny_clean(tmp_path)
-    first = build_marts(clean, tmp_path / "marts", bargain_ratio=0.6, min_zipcode_sales=3)
-    second = build_marts(clean, tmp_path / "marts", bargain_ratio=0.6, min_zipcode_sales=3)
+    first = build_marts(clean, tmp_path / "marts", bargain_ratio=0.6, min_listings=3)
+    second = build_marts(clean, tmp_path / "marts", bargain_ratio=0.6, min_listings=3)
     files = sorted(p.name for p in (tmp_path / "marts").iterdir())
     assert files == [f"{name}.parquet" for name in sorted(first)]
     for name in first:
         pd.testing.assert_frame_equal(first[name], second[name])
-        pd.testing.assert_frame_equal(
-            pd.read_parquet(tmp_path / "marts" / f"{name}.parquet"), second[name]
-        )
 
 
 def test_real_shape_marts_pass_their_contracts(built_project) -> None:

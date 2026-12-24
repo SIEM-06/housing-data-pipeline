@@ -25,7 +25,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from housing_pipeline import __version__
 from housing_pipeline.logging_utils import configure_logging, get_logger
-from housing_pipeline.serving import HouseFeatures, Prediction, PredictionService
+from housing_pipeline.serving import (
+    FlatFeatures,
+    Prediction,
+    PredictionService,
+    UnknownDistrictError,
+)
 
 API_KEY_ENV = "HOUSING_API_KEY"
 MODEL_PATH_ENV = "HOUSING_MODEL_PATH"
@@ -77,9 +82,9 @@ def create_app(service: PredictionService | None = None) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="Housing price API",
+        title="Istanbul flat price API",
         version=__version__,
-        description="Price estimates for King County houses from the housing-pipeline model.",
+        description="Asking-price estimates for flats in Istanbul (March 2026 level).",
         lifespan=lifespan,
     )
     app.add_middleware(GZipMiddleware, minimum_size=2000)
@@ -98,27 +103,32 @@ def create_app(service: PredictionService | None = None) -> FastAPI:
 
     @app.post("/predict", dependencies=[Depends(require_api_key)])
     def predict(
-        house: HouseFeatures, loaded: Annotated[PredictionService, Depends(get_service)]
+        flat: FlatFeatures, loaded: Annotated[PredictionService, Depends(get_service)]
     ) -> Prediction:
-        """Estimate the sale price of one house."""
-        result = loaded.predict(house)
+        """Estimate the asking price of one flat."""
+        try:
+            result = loaded.predict(flat)
+        except UnknownDistrictError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
         log.info(
             "api.predict",
             model_version=result.model_version,
-            zipcode=house.zipcode,
+            district=flat.district,
             predicted_price=result.predicted_price,
             warnings=len(result.warnings),
         )
         return result
 
-    @app.get("/sales")
-    def sales(loaded: Annotated[PredictionService, Depends(get_service)]) -> dict[str, Any]:
-        """Position and price per m² of every known sale (public records), as columns."""
-        return loaded.sales_map()
+    @app.get("/neighbourhoods")
+    def neighbourhoods(
+        loaded: Annotated[PredictionService, Depends(get_service)],
+    ) -> JSONResponse:
+        """GeoJSON: every neighbourhood with its median asking price per net m²."""
+        return JSONResponse(loaded.map, headers={"Cache-Control": "max-age=3600"})
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> HTMLResponse:
-        """The map page: place a house, get an estimate and the sales behind it."""
+        """The map page: pick a neighbourhood, get an estimate and the listings behind it."""
         return HTMLResponse(INDEX_HTML.read_text(encoding="utf-8"))
 
     return app

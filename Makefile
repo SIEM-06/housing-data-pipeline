@@ -50,9 +50,9 @@ smoke: setup  ## Start the API, call every endpoint once, stop it
 mlflow-ui: setup  ## Browse experiment runs at http://127.0.0.1:5000
 	$(BIN)/mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --host 127.0.0.1
 
-spark: setup  ## Optional: rebuild the zipcode mart in PySpark and compare with DuckDB (needs Java 17+)
+spark: setup  ## Optional: rebuild the district mart in PySpark and compare with DuckDB (needs Java 17+)
 	$(BIN)/pip install --quiet -e ".[spark]"
-	$(BIN)/python spark/zipcode_price_per_sqm.py --check
+	$(BIN)/python spark/district_price_per_sqm.py --check
 
 slides: setup  ## Rebuild docs/slides/slides.pptx and slides.pdf from reports/ (needs LibreOffice)
 	$(BIN)/pip install --quiet -e ".[slides]"
